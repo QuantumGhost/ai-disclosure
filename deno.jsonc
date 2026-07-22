@@ -2,7 +2,7 @@
 	"tasks": {
 		"check": "deno check main.ts",
 		"test": "deno test --allow-env --allow-read --allow-write=./tmp --allow-run=deno main_test.ts src/",
-		"fmt": "deno fmt deno.json README.md CONTRIBUTING.md ARCHITECTURE.md SKILL.md src/",
+		"fmt": "deno fmt",
 		"mcp": "deno run --allow-env --allow-read main.ts"
 	},
 	"imports": {
