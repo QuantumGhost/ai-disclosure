@@ -2,8 +2,17 @@
 	"tasks": {
 		"check": "deno check main.ts",
 		"test": "deno test --allow-env --allow-read --allow-write=./tmp --allow-run=deno main_test.ts src/",
+		"coverage:unit": "deno coverage --threshold=90 coverage/unit/",
+		"coverage:integration": "deno coverage coverage/integration/",
 		"fmt": "deno fmt",
 		"mcp": "deno run --allow-env --allow-read main.ts"
+	},
+	"coverage": {
+		"thresholds": {
+			"lines": 80,
+			"branches": 80,
+			"functions": 80
+		}
 	},
 	"imports": {
 		"@modelcontextprotocol/sdk/server/mcp.js": "npm:@modelcontextprotocol/sdk@^1.20.0/server/mcp.js",
