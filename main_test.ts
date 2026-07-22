@@ -1,16 +1,22 @@
 import { assertEquals } from "@std/assert";
-import { handler } from "./main.ts";
 
-Deno.test("returns html on /", async () => {
-  const res = handler(new Request("http://localhost/"));
-  assertEquals(res.headers.get("content-type"), "text/html");
-  const body = await res.text();
-  assertEquals(body.includes("Welcome to Deno"), true);
-});
+Deno.test("stdio MCP server starts from the root entry point", async () => {
+	const command = new Deno.Command("deno", {
+		args: ["run", "--allow-env", "--allow-read", "main.ts"],
+		stdin: "piped",
+		stdout: "piped",
+		stderr: "piped",
+		env: {
+			CODEX_MODEL: "gpt-5-codex",
+			CODEX_REASONING_LEVEL: "high",
+		},
+	});
+	const child = command.spawn();
+	const writer = child.stdin.getWriter();
+	await writer.close();
 
-Deno.test("returns json on /api", async () => {
-  const res = handler(new Request("http://localhost/api"));
-  const data = await res.json();
-  assertEquals(data.message, "Hello, world!");
-  assertEquals(typeof data.time, "string");
+	const output = await child.output();
+	const stderrText = new TextDecoder().decode(output.stderr);
+
+	assertEquals(output.code, 0, stderrText);
 });

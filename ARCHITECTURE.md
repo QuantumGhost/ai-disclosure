@@ -20,7 +20,7 @@ flowchart LR
   normalizes the result as known, unknown, or unavailable and never guesses missing values.
 - `src/server.ts` publishes that normalized context through the `get_coding_agent_model_context`
   tool and `context://coding-agent/model` resource.
-- `src/main.ts` starts the Deno MCP server over standard input and output.
+- `main.ts` starts the Deno MCP server over standard input and output.
 
 ## Runtime flow
 
