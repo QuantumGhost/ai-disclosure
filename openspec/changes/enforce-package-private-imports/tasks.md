@@ -4,14 +4,16 @@
 - [ ] 1.2 Add failing fixtures for package-local and cross-package imports of `_`-prefixed modules, including nested
   owner directories.
 - [ ] 1.3 Add fixtures for type-only imports, TypeScript import types, named and wildcard re-exports, literal dynamic
-  imports, package-local and cross-package unit tests, excluded integration tests, and ignored external specifiers.
+  imports, enforced `src/**/*.test.ts` unit tests, excluded `tests/**/*.test.ts` integration tests, and ignored
+  external specifiers.
 
 ## 2. Deno Lint Enforcement
 
 - [ ] 2.1 Add the cross-platform Deno `@std` path utility mapping required for lexical import resolution.
-- [ ] 2.2 Implement private-module classification and owning-directory containment checks without filesystem I/O.
+- [ ] 2.2 Implement private-module classification, owning-directory containment, and root `tests/` tree detection
+  without filesystem I/O.
 - [ ] 2.3 Implement and register `ai-disclosure/no-cross-package-private-import` for every statically known import and
-  re-export syntax covered by the specification, while excluding `.integration_test.ts` files.
+  re-export syntax covered by the specification, while excluding files beneath the root `tests/` tree.
 - [ ] 2.4 Add actionable diagnostics that identify the private target and direct callers toward the owning package or
   its public interface.
 - [ ] 2.5 Enable the rule in `deno.jsonc` and correct any existing violations without widening package public APIs.

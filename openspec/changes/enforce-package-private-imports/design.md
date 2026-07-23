@@ -5,6 +5,10 @@ public API. The repository already runs a Deno-native lint plugin over `main.ts`
 plugin currently enforces only TypeScript boundary safety. Nothing prevents code outside an owning package from
 importing or re-exporting a private module.
 
+The active `organize-integration-tests` change moves every integration test beneath the root `tests/` tree and renames
+the files to the regular `*.test.ts` convention. Unit tests remain colocated beneath `src/` with the same suffix, so
+test classification must use the directory boundary rather than filename matching.
+
 Deno 2.9 lint plugins receive the linted filename and expose visitors for imports, exports, import types, and dynamic
 imports. This is sufficient for direct, syntax-local boundary checks without adding ESLint or a Node-oriented module
 graph tool. The rule must remain deterministic, perform no filesystem I/O, and preserve the repository's Deno and
@@ -17,7 +21,8 @@ Cloudflare Workers runtime behavior.
 - Enforce the documented `_` package-private module convention through `deno task lint`.
 - Cover value imports, type-only imports, re-exports, TypeScript import types, and literal dynamic imports.
 - Allow package-local production code and unit tests to import their own private modules.
-- Exclude integration test modules from package-private import enforcement in this change.
+- Exclude integration test modules under the root `tests/` tree from package-private import enforcement in this
+  change.
 - Prevent package-private modules from becoming public through cross-package imports or re-exports.
 - Test the rule with in-memory fixtures through `Deno.lint.runPlugin`.
 
@@ -52,15 +57,20 @@ Cloudflare Workers runtime behavior.
    `src/hosted/auth/_claims.ts` is private to `src/hosted/auth/`. It avoids a global package registry and makes nested
    boundaries stricter without introducing a dependency matrix.
 
-3. Exclude integration tests until their dependency relationships are explicit.
+3. Exclude the root integration-test tree until dependency relationships are explicit.
 
-   Unit tests follow the same lexical ownership rule as production code. Files ending in `.integration_test.ts` are
-   excluded from this lint rule because integration tests may need to import private modules from components they
-   directly exercise, and a syntax-local rule cannot determine that relationship from the importer path alone.
+   Unit tests under `src/` follow the same lexical ownership rule as production code. Files beneath the repository's
+   root `tests/` directory are excluded because integration tests may need to import private modules from components
+   they directly exercise, and a syntax-local rule cannot determine that relationship from the importer path alone.
+   The regular `*.test.ts` suffix does not grant an exemption by itself.
 
    Inferring the tested package from colocation was rejected because an integration test may intentionally span
    multiple packages. An explicit test-to-package allowlist was also rejected because package dependency policy is
    deferred to a separate change. That future policy can replace this broad exemption with enforceable relationships.
+
+   Implementation must follow or synchronize with `organize-integration-tests`; supporting the obsolete
+   `*.integration_test.ts` suffix as a second classification rule was rejected because it would preserve a convention
+   that the repository is explicitly removing.
 
 4. Check every syntax that can expose a statically known private module.
 
@@ -97,6 +107,8 @@ Cloudflare Workers runtime behavior.
   add a dedicated rule if runtime-selected local modules become necessary.
 - [Integration tests can temporarily import unrelated private modules] -> Keep the exemption explicit and replace it
   when a separate change defines enforceable package and test dependency relationships.
+- [This rule is implemented before integration tests move to `tests/`] -> Complete or synchronize with
+  `organize-integration-tests` before enabling the rule repository-wide.
 - [Renaming a file with `_` immediately tightens its accessible scope] -> Report a direct lint diagnostic and require
   callers to use the package's public interface.
 - [The Deno lint plugin API is experimental] -> Keep the rule small and cover every supported syntax with
@@ -104,11 +116,13 @@ Cloudflare Workers runtime behavior.
 
 ## Migration Plan
 
-1. Add cross-platform path support for the lint plugin and implement private-module path classification.
-2. Add the rule and focused in-memory fixtures for imports, type imports, re-exports, import types, dynamic imports,
+1. Reconcile the implementation with the final root `tests/` layout from `organize-integration-tests`.
+2. Add cross-platform path support for the lint plugin and implement private-module path and test-tree
+   classification.
+3. Add the rule and focused in-memory fixtures for imports, type imports, re-exports, import types, dynamic imports,
    nested ownership, unit-test ownership, and integration-test exclusion.
-3. Enable the rule in `deno.jsonc` and correct any existing violations without changing public runtime behavior.
-4. Run the repository formatting, lint, type-checking, unit-test, integration-test, and coverage workflows.
+4. Enable the rule in `deno.jsonc` and correct any existing violations without changing public runtime behavior.
+5. Run the repository formatting, lint, type-checking, unit-test, integration-test, and coverage workflows.
 
 Rollback is source-only: disable the rule and remove its helper and fixtures. No protocol, persistence, deployment, or
 runtime migration is required.

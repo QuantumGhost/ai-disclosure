@@ -3,8 +3,8 @@
 ### Requirement: Underscore-prefixed modules are package-private
 The repository SHALL treat a local module whose filename begins with `_` as private to the directory that contains
 the module. Production code and unit tests within that directory tree MAY import the module, while production code
-and unit tests outside that directory tree MUST NOT import or re-export it. Integration test modules are excluded
-from this boundary rule.
+and unit tests outside that directory tree MUST NOT import or re-export it. Integration test modules beneath the root
+`tests/` tree are excluded from this boundary rule.
 
 #### Scenario: Package-local code imports a private module
 - **WHEN** a source file imports an `_`-prefixed module contained by one of its ancestor directories
@@ -44,9 +44,10 @@ A re-export MUST NOT expose a private module outside its owning package.
 - **THEN** `deno task lint` fails with a package-boundary diagnostic
 
 ### Requirement: Unit tests preserve package ownership and integration tests are excluded
-Unit tests MUST follow the same package-private ownership rule as production code. Files ending in
-`.integration_test.ts` MUST be excluded from package-private import enforcement until a separate dependency policy
-defines which packages each integration test directly tests.
+Unit tests colocated with source packages beneath `src/` MUST follow the same package-private ownership rule as
+production code. Test modules beneath the root `tests/` tree MUST be excluded from package-private import enforcement
+until a separate dependency policy defines which packages each integration test directly tests. The `*.test.ts`
+filename suffix alone MUST NOT determine whether a test is excluded.
 
 #### Scenario: Colocated unit test imports a private module
 - **WHEN** a unit test within a package imports an `_`-prefixed module owned by that package
@@ -57,8 +58,13 @@ defines which packages each integration test directly tests.
 - **THEN** `deno task lint` fails with a package-boundary diagnostic
 
 #### Scenario: Integration test imports a private module
-- **WHEN** a file ending in `.integration_test.ts` imports or re-exports an `_`-prefixed module
+- **WHEN** a `*.test.ts` file beneath the root `tests/` tree imports or re-exports an `_`-prefixed module
 - **THEN** the package-private import rule does not report that import or re-export
+
+#### Scenario: Source-colocated unit test imports another package's private module
+- **WHEN** a `*.test.ts` file beneath `src/` imports an `_`-prefixed module outside the test's containing package
+- **THEN** `deno task lint` fails with a package-boundary diagnostic instead of treating the filename as an integration
+  test exemption
 
 ### Requirement: Boundary enforcement remains Deno-native and syntax-local
 The repository MUST implement package-private import enforcement in the existing Deno lint plugin without adding a
