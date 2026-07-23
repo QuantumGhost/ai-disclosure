@@ -1,13 +1,22 @@
 import { assertEquals } from "@std/assert";
+import { fromFileUrl, join } from "@std/path";
 
 import plugin from "./plugin.ts";
 
-function lint(source: string): Deno.lint.Diagnostic[] {
-	return Deno.lint.runPlugin(plugin, "fixture.ts", source);
+const REPOSITORY_ROOT = fromFileUrl(new URL("../../../", import.meta.url));
+
+function lint(source: string, filename = "fixture.ts"): Deno.lint.Diagnostic[] {
+	return Deno.lint.runPlugin(plugin, filename, source);
 }
 
-function diagnosticIds(source: string): string[] {
-	return lint(source).map((diagnostic) => diagnostic.id);
+function diagnosticIds(source: string, filename?: string): string[] {
+	return lint(source, filename).map((diagnostic) => diagnostic.id);
+}
+
+const PRIVATE_IMPORT_RULE_ID = "ai-disclosure/no-cross-package-private-import";
+
+function privateImportDiagnostics(source: string, filename: string): Deno.lint.Diagnostic[] {
+	return lint(source, filename).filter((diagnostic) => diagnostic.id === PRIVATE_IMPORT_RULE_ID);
 }
 
 Deno.test("custom rules reject the object type and unsafe assertions", () => {
@@ -123,5 +132,116 @@ Deno.test("type-safety ignore comments are rejected", () => {
 	assertEquals(
 		ids.filter((id) => id === "ai-disclosure/no-type-safety-ignore"),
 		Array(4).fill("ai-disclosure/no-type-safety-ignore"),
+	);
+});
+
+Deno.test("private imports stay within the owning directory tree", () => {
+	assertEquals(
+		privateImportDiagnostics(
+			'import { authenticate } from "./_auth.ts";',
+			join(REPOSITORY_ROOT, "src", "hosted", "handler.ts"),
+		),
+		[],
+	);
+	assertEquals(
+		privateImportDiagnostics(
+			'import { readClaims } from "./_claims.ts";',
+			join(REPOSITORY_ROOT, "src", "hosted", "auth", "handler.ts"),
+		),
+		[],
+	);
+	assertEquals(
+		privateImportDiagnostics(
+			'import { authenticate } from "../hosted/_auth.ts";',
+			join(REPOSITORY_ROOT, "src", "process", "main.ts"),
+		).map((diagnostic) => diagnostic.id),
+		[PRIVATE_IMPORT_RULE_ID],
+	);
+	assertEquals(
+		privateImportDiagnostics(
+			'import { readClaims } from "./auth/_claims.ts";',
+			join(REPOSITORY_ROOT, "src", "hosted", "handler.ts"),
+		).map((diagnostic) => diagnostic.id),
+		[PRIVATE_IMPORT_RULE_ID],
+	);
+});
+
+Deno.test("private boundaries cover static imports, re-exports, and literal dynamic imports", () => {
+	const diagnostics = privateImportDiagnostics(
+		[
+			'import type { AuthContext } from "../hosted/_auth.ts";',
+			'type AuthModule = import("../hosted/_auth.ts");',
+			'export { authenticate } from "../hosted/_auth.ts";',
+			'export type { AuthContext as Context } from "../hosted/_auth.ts";',
+			'export * from "../hosted/_auth.ts";',
+			'const authModule = import("../hosted/_auth.ts");',
+		].join("\n"),
+		join(REPOSITORY_ROOT, "src", "process", "main.ts"),
+	);
+
+	assertEquals(
+		diagnostics.map((diagnostic) => diagnostic.id),
+		Array(6).fill(PRIVATE_IMPORT_RULE_ID),
+	);
+});
+
+Deno.test("unit tests retain package ownership while root integration tests are excluded", () => {
+	assertEquals(
+		privateImportDiagnostics(
+			'import { authenticate } from "./_auth.ts";',
+			join(REPOSITORY_ROOT, "src", "hosted", "auth.test.ts"),
+		),
+		[],
+	);
+	assertEquals(
+		privateImportDiagnostics(
+			'import { authenticate } from "../hosted/_auth.ts";',
+			join(REPOSITORY_ROOT, "src", "process", "main.test.ts"),
+		).map((diagnostic) => diagnostic.id),
+		[PRIVATE_IMPORT_RULE_ID],
+	);
+	assertEquals(
+		privateImportDiagnostics(
+			[
+				'import { authenticate } from "../../src/hosted/_auth.ts";',
+				'export * from "../../src/process/_mode.ts";',
+			].join("\n"),
+			join(REPOSITORY_ROOT, "tests", "runtime", "hosted.test.ts"),
+		),
+		[],
+	);
+});
+
+Deno.test("external and non-literal dynamic imports are ignored", () => {
+	assertEquals(
+		privateImportDiagnostics(
+			[
+				'import packageValue from "package/_private.ts";',
+				'import npmValue from "npm:package/_private.ts";',
+				'import jsrValue from "jsr:@scope/package/_private.ts";',
+				'import httpValue from "https://example.com/_private.ts";',
+				'import publicModule from "../hosted/public.ts";',
+				'const moduleName = "../hosted/_auth.ts";',
+				"const dynamicModule = import(moduleName);",
+			].join("\n"),
+			join(REPOSITORY_ROOT, "src", "process", "main.ts"),
+		),
+		[],
+	);
+});
+
+Deno.test("private import diagnostics identify the target and owner", () => {
+	const diagnostics = privateImportDiagnostics(
+		'import { authenticate } from "../hosted/_auth.ts";',
+		join(REPOSITORY_ROOT, "src", "process", "main.ts"),
+	);
+	const privateTarget = join(REPOSITORY_ROOT, "src", "hosted", "_auth.ts");
+	const owningDirectory = join(REPOSITORY_ROOT, "src", "hosted");
+
+	assertEquals(diagnostics.length, 1);
+	assertEquals(diagnostics[0]?.message, `Private module "${privateTarget}" belongs to "${owningDirectory}".`);
+	assertEquals(
+		diagnostics[0]?.hint,
+		`Import the owning package's public interface or move package-local code beneath "${owningDirectory}".`,
 	);
 });

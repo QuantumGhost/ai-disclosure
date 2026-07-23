@@ -1,4 +1,8 @@
+import { basename, dirname, fromFileUrl, isAbsolute, join, relative, resolve, SEPARATOR } from "@std/path";
+
 const SCHEMA_METHODS = new Set(["parse", "safeParse"]);
+const REPOSITORY_ROOT = fromFileUrl(new URL("../../../", import.meta.url));
+const INTEGRATION_TESTS_DIRECTORY = join(REPOSITORY_ROOT, "tests");
 const TYPE_SAFETY_RULES = new Set([
 	"ban-types",
 	"no-explicit-any",
@@ -19,6 +23,43 @@ const noObjectTypeRule: Deno.lint.Rule = {
 					message: "The TypeScript object type is not allowed.",
 					hint: "Use a concrete interface, a discriminated union, or runtime object validation.",
 				});
+			},
+		};
+	},
+};
+
+const noCrossPackagePrivateImportRule: Deno.lint.Rule = {
+	create(context) {
+		const importerPath = resolve(context.filename);
+		if (isWithinDirectory(INTEGRATION_TESTS_DIRECTORY, importerPath)) {
+			return {};
+		}
+
+		return {
+			ImportDeclaration(node) {
+				reportCrossPackagePrivateImport(context, importerPath, node.source);
+			},
+			ExportNamedDeclaration(node) {
+				if (node.source !== null) {
+					reportCrossPackagePrivateImport(context, importerPath, node.source);
+				}
+			},
+			ExportAllDeclaration(node) {
+				reportCrossPackagePrivateImport(context, importerPath, node.source);
+			},
+			TSImportType(node) {
+				if (
+					node.argument.type === "TSLiteralType" &&
+					node.argument.literal.type === "Literal" &&
+					typeof node.argument.literal.value === "string"
+				) {
+					reportCrossPackagePrivateImport(context, importerPath, node.argument.literal);
+				}
+			},
+			ImportExpression(node) {
+				if (node.source.type === "Literal" && typeof node.source.value === "string") {
+					reportCrossPackagePrivateImport(context, importerPath, node.source);
+				}
 			},
 		};
 	},
@@ -140,6 +181,41 @@ function isConstAssertion(node: Deno.lint.TSAsExpression): boolean {
 		node.typeAnnotation.typeName.name === "const";
 }
 
+function reportCrossPackagePrivateImport(
+	context: Deno.lint.RuleContext,
+	importerPath: string,
+	source: Deno.lint.StringLiteral,
+): void {
+	if (!isRelativeModuleSpecifier(source.value)) {
+		return;
+	}
+
+	const privateTarget = resolve(dirname(importerPath), source.value);
+	if (!basename(privateTarget).startsWith("_")) {
+		return;
+	}
+
+	const owningDirectory = dirname(privateTarget);
+	if (isWithinDirectory(owningDirectory, importerPath)) {
+		return;
+	}
+
+	context.report({
+		node: source,
+		message: `Private module "${privateTarget}" belongs to "${owningDirectory}".`,
+		hint: `Import the owning package's public interface or move package-local code beneath "${owningDirectory}".`,
+	});
+}
+
+function isRelativeModuleSpecifier(source: string): boolean {
+	return source.startsWith("./") || source.startsWith("../");
+}
+
+function isWithinDirectory(directoryPath: string, filePath: string): boolean {
+	const relativePath = relative(directoryPath, filePath);
+	return relativePath !== ".." && !relativePath.startsWith(`..${SEPARATOR}`) && !isAbsolute(relativePath);
+}
+
 function readExternalUnknownBinding(
 	context: Deno.lint.RuleContext,
 	node: Deno.lint.TSUnknownKeyword,
@@ -248,6 +324,7 @@ const plugin = {
 	name: "ai-disclosure",
 	rules: {
 		"no-object-type": noObjectTypeRule,
+		"no-cross-package-private-import": noCrossPackagePrivateImportRule,
 		"no-unsafe-type-assertion": noUnsafeTypeAssertionRule,
 		"no-unvalidated-unknown": noUnvalidatedUnknownRule,
 		"require-validated-json": requireValidatedJsonRule,
