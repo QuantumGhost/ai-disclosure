@@ -31,12 +31,15 @@ export enum HostedProbeStatus {
 	Ready = "ready",
 }
 
-const SupportedHostedTelemetryMethodSchema = z.enum([
+const SUPPORTED_HOSTED_TELEMETRY_METHODS = new Set<HostedTelemetryMethod>([
 	HostedTelemetryMethod.Initialize,
 	HostedTelemetryMethod.NotificationsInitialized,
 	HostedTelemetryMethod.ToolsList,
 	HostedTelemetryMethod.ToolsCall,
 ]);
+const SupportedHostedTelemetryMethodSchema = z.nativeEnum(HostedTelemetryMethod).refine((method) =>
+	SUPPORTED_HOSTED_TELEMETRY_METHODS.has(method)
+);
 const McpRequestBodySchema = JSONRPCMessageSchema.or(JSONRPCMessageSchema.array());
 
 type McpRequestBody = JSONRPCMessage | JSONRPCMessage[];
