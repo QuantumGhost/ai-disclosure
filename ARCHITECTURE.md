@@ -9,6 +9,15 @@ The MCP application supports two long-term transports:
 - local stdio for offline and local-only context providers; and
 - stateless Streamable HTTP for Deno Deploy, Cloudflare Workers, and self-hosted Deno.
 
+The repository exposes two public TypeScript runtime entrypoints organized by lifecycle:
+
+- `main.ts` owns long-lived process startup and selects local stdio or self-hosted HTTP mode; and
+- `serverless.ts` is loaded by Deno Deploy or Cloudflare Workers and imports only the hosted Web Standard graph.
+
+All other implementation, adapter, test, and smoke-utility TypeScript files live under `src/`. Keeping this root
+inventory exact makes the supported startup contract visible without treating internal modules as public
+entrypoints.
+
 ## System boundaries
 
 ```mermaid
@@ -152,7 +161,7 @@ authentication, allowed origins, request size, request timeout, rate-limit windo
 Platform adapters only project native bindings into that schema:
 
 - `src/hosted/deno.ts` reads named environment variables for Deno Deploy and self-hosted Deno.
-- `cloudflare/worker.ts` reads Cloudflare Worker bindings.
+- `src/hosted/cloudflare.ts` reads Cloudflare Worker bindings and constructs the native Worker handler.
 - `src/hosted/bindings.ts` enforces the shared string-binding contract before parsing.
 
 Listener host and port, service restarts, container health checks, reverse proxy, TLS, and graceful shutdown are
@@ -161,12 +170,13 @@ authentication or MCP behavior.
 
 ## Runtime adapters and packaging
 
-`hosted.ts` is the native `Deno.serve` entry point for both Deno Deploy and self-hosted Deno. It uses managed
-listener configuration when `DENO_DEPLOYMENT_ID` is present and explicit `MCP_HOST`/`PORT` listener configuration
-otherwise.
+`main.ts` is a small process-mode dispatcher. No argument and `stdio` delegate to `src/stdio.ts`; `serve` delegates
+to `src/hosted/process.ts`, which owns explicit `MCP_HOST`/`PORT` listener configuration and graceful `SIGINT` and
+`SIGTERM` shutdown. Unsupported or extra arguments fail before any transport starts.
 
-`cloudflare/worker.ts` is a native module Worker with an exported `fetch(request, env, ctx)` handler. It uses Web
-Standard Request and Response interfaces and does not depend on Node.js HTTP APIs.
+`serverless.ts` exports the native Cloudflare module Worker and starts managed `Deno.serve` only when executed as a
+Deno main module. Its static dependency graph excludes `src/stdio.ts`, the process dispatcher, SDK stdio transport,
+and Node-only process APIs, so Wrangler does not require `nodejs_compat`.
 
 The supported self-hosted artifacts are:
 
@@ -194,16 +204,16 @@ Shared unit and integration suites cover context parsing, transport-neutral serv
 isolation, Deno and Cloudflare binding equivalence, stdio regressions, listener lifecycle, and deployment
 manifests.
 
-`scripts/hosted_smoke.ts` exercises a running endpoint at the protocol boundary. It verifies status semantics,
+`src/smoke/hosted.ts` exercises a running endpoint at the protocol boundary. It verifies status semantics,
 concurrent isolation, absent session headers, and cold-start, initialize, and tool-call latency thresholds.
 
-`scripts/codex_hosted_smoke.ts` launches a real Codex CLI client with an isolated `temp/codex` home, ephemeral
-configuration, ignored user rules, and a read-only sandbox. A local proxy rewrites only test requests to produce
-known, unknown, and unavailable metadata scenarios. The runner never reads or writes the developer's normal Codex
-home.
+`src/smoke/codex.ts` launches a real Codex CLI client with an isolated `temp/codex` home, ephemeral configuration,
+ignored user rules, and a read-only sandbox. A local proxy rewrites only test requests to produce known, unknown,
+and unavailable metadata scenarios. The runner never reads or writes the developer's normal Codex home.
 
-Deployment definitions are regression-tested so Deno Deploy selects `hosted.ts`, Cloudflare bundles the native
-Worker through Wrangler, and Docker/systemd/Caddy all invoke the shared hosted path without embedded secrets.
+Deployment definitions are regression-tested so Deno Deploy and Cloudflare select `serverless.ts`, Docker and
+systemd invoke `main.ts serve`, Caddy retains the self-hosted route, and no manifest embeds secrets. A Wrangler
+dry-run also inspects the generated bundle for accidental stdio or Node process dependencies.
 
 ## Rollback
 

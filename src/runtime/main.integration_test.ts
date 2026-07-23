@@ -2,7 +2,7 @@ import { assertEquals } from "@std/assert";
 import { Client } from "npm:@modelcontextprotocol/sdk@^1.20.0/client/index.js";
 import { StdioClientTransport } from "npm:@modelcontextprotocol/sdk@^1.20.0/client/stdio.js";
 
-import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "./src/server.ts";
+import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "../server.ts";
 
 const CLIENT_INFO = {
 	name: "ai-disclosure-stdio-integration-test",
@@ -73,6 +73,22 @@ Deno.test("stdio MCP server preserves unavailable fallback semantics", async () 
 	});
 });
 
+Deno.test("explicit stdio mode preserves the default startup contract", async () => {
+	await withStdioClient({}, async (client) => {
+		const response = await client.callTool({
+			name: MODEL_CONTEXT_TOOL_NAME,
+			arguments: {},
+		});
+		assertEquals(response.structuredContent, {
+			status: "unavailable",
+			model: null,
+			reasoningLevel: null,
+			source: "none",
+			reason: "No supported Codex model context source was available.",
+		});
+	}, "stdio");
+});
+
 Deno.test("stdio MCP server sanitizes malformed JSON environment context", async () => {
 	await withStdioClient({
 		CODEX_MODEL_CONTEXT: "{malformed-json",
@@ -94,10 +110,11 @@ Deno.test("stdio MCP server sanitizes malformed JSON environment context", async
 async function withStdioClient(
 	serverEnvironment: Record<string, string>,
 	run: (client: Client) => Promise<void>,
+	processMode?: "stdio",
 ): Promise<void> {
 	const transport = new StdioClientTransport({
 		command: "deno",
-		args: ["run", "--allow-env", "--allow-read", "main.ts"],
+		args: ["run", "--allow-env", "--allow-read", "main.ts", ...(processMode === undefined ? [] : [processMode])],
 		cwd: Deno.cwd(),
 		env: inheritDenoTestEnvironment(serverEnvironment),
 		stderr: "pipe",

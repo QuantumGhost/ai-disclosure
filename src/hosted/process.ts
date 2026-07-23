@@ -1,24 +1,20 @@
-import { createDenoHostedRequestHandler } from "./src/hosted/deno.ts";
+import { createDenoHostedRequestHandler } from "./deno.ts";
 
 const DEFAULT_HOST = "0.0.0.0";
 const DEFAULT_PORT = 8000;
-
-export type DenoHostedListenerConfig = {
-	hostname: string;
-	port: number;
-};
-
-export type DenoHostedServeMode =
-	| { kind: "managed" }
-	| { kind: "self-hosted"; listener: DenoHostedListenerConfig };
 
 export type HostedEnvironmentReader = {
 	get(name: string): string | undefined;
 };
 
-export function readDenoHostedListenerConfig(
+export type SelfHostedListenerConfig = {
+	hostname: string;
+	port: number;
+};
+
+export function readSelfHostedListenerConfig(
 	environment: HostedEnvironmentReader = Deno.env,
-): DenoHostedListenerConfig {
+): SelfHostedListenerConfig {
 	const rawPort = environment.get("PORT");
 	const port = rawPort === undefined ? DEFAULT_PORT : Number(rawPort);
 	if (!Number.isInteger(port) || port < 0 || port > 65_535) {
@@ -31,47 +27,26 @@ export function readDenoHostedListenerConfig(
 	};
 }
 
-export function readDenoHostedServeMode(
-	environment: HostedEnvironmentReader = Deno.env,
-): DenoHostedServeMode {
-	if (environment.get("DENO_DEPLOYMENT_ID") !== undefined) {
-		return { kind: "managed" };
-	}
-
-	return {
-		kind: "self-hosted",
-		listener: readDenoHostedListenerConfig(environment),
-	};
-}
-
-export async function startDenoHostedServer(
+export async function startSelfHostedDenoServer(
 	environment: HostedEnvironmentReader = Deno.env,
 ): Promise<void> {
-	const serveMode = readDenoHostedServeMode(environment);
+	const listenerConfig = readSelfHostedListenerConfig(environment);
 	const requestHandler = createDenoHostedRequestHandler(environment);
-	if (serveMode.kind === "managed") {
-		const server = Deno.serve(requestHandler);
-		await server.finished;
-		return;
-	}
-
 	const shutdownController = new AbortController();
 	const removeSignalListeners = registerShutdownSignals(shutdownController);
-	const server = Deno.serve({
-		...serveMode.listener,
-		signal: shutdownController.signal,
-	}, requestHandler);
 
 	try {
+		const server = Deno.serve({
+			...listenerConfig,
+			signal: shutdownController.signal,
+		}, requestHandler);
 		await server.finished;
 	} finally {
 		removeSignalListeners();
 	}
 }
 
-function registerShutdownSignals(
-	shutdownController: AbortController,
-): () => void {
+function registerShutdownSignals(shutdownController: AbortController): () => void {
 	const signals: Deno.Signal[] = ["SIGINT", "SIGTERM"];
 	const onSignal = () => shutdownController.abort();
 	for (const signal of signals) {
@@ -82,8 +57,4 @@ function registerShutdownSignals(
 			Deno.removeSignalListener(signal, onSignal);
 		}
 	};
-}
-
-if (import.meta.main) {
-	await startDenoHostedServer();
 }

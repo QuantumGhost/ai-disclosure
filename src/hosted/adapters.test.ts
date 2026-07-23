@@ -1,7 +1,7 @@
 import { assertEquals, assertThrows } from "@std/assert";
 
-import { createCloudflareWorker, parseCloudflareHostedRuntimeConfig } from "../../cloudflare/worker.ts";
 import { createJsonTelemetrySink, type TelemetrySink } from "./capabilities.ts";
+import { createCloudflareWorker, parseCloudflareHostedRuntimeConfig } from "./cloudflare.ts";
 import { createDenoHostedRequestHandler, readDenoHostedRuntimeConfig } from "./deno.ts";
 import { MCP_PATH } from "./handler.ts";
 

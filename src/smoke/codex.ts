@@ -5,7 +5,7 @@ import {
 	type CodexSmokeScenario,
 	extractCodexSmokeResults,
 	rewriteCodexSmokeRequest,
-} from "../src/hosted/codex_smoke.ts";
+} from "../hosted/codex_smoke.ts";
 
 const SmokeConfigSchema = z.object({
 	targetUrl: z.string().url().refine((value) => {

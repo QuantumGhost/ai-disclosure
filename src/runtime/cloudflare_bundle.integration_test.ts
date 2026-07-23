@@ -1,0 +1,51 @@
+import { assertEquals } from "@std/assert";
+
+const FORBIDDEN_PROCESS_DEPENDENCIES = [
+	"node:process",
+	"StdioServerTransport",
+	"server/stdio",
+] as const;
+
+Deno.test("Cloudflare bundle excludes process-only dependencies without nodejs_compat", async () => {
+	const wranglerConfig = JSON.parse(await Deno.readTextFile("wrangler.jsonc"));
+	assertEquals(wranglerConfig.main, "serverless.ts");
+	assertEquals(JSON.stringify(wranglerConfig).includes("nodejs_compat"), false);
+
+	await Deno.mkdir("./tmp", { recursive: true });
+	const bundleDirectory = await Deno.makeTempDir({ dir: "./tmp", prefix: "cloudflare-bundle-" });
+	try {
+		const bundleEnvironment = Deno.env.toObject();
+		delete bundleEnvironment.DENO_COVERAGE_DIR;
+		const output = await new Deno.Command("deno", {
+			args: [
+				"run",
+				"--node-modules-dir=auto",
+				"-A",
+				"npm:wrangler@^4.33.2",
+				"deploy",
+				"--dry-run",
+				"--outdir",
+				bundleDirectory,
+				"--config",
+				"wrangler.jsonc",
+			],
+			clearEnv: true,
+			env: bundleEnvironment,
+			stdout: "piped",
+			stderr: "piped",
+		}).output();
+		assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
+
+		let bundle = "";
+		for await (const entry of Deno.readDir(bundleDirectory)) {
+			if (entry.isFile && entry.name.endsWith(".js")) {
+				bundle += await Deno.readTextFile(`${bundleDirectory}/${entry.name}`);
+			}
+		}
+		for (const dependency of FORBIDDEN_PROCESS_DEPENDENCIES) {
+			assertEquals(bundle.includes(dependency), false, `Bundle contains ${dependency}.`);
+		}
+	} finally {
+		await Deno.remove(bundleDirectory, { recursive: true });
+	}
+});

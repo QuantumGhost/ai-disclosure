@@ -72,8 +72,10 @@ initialize request reaching the same runtime instance.
 
 ```bash
 export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
-deno task mcp:http
+deno run --allow-env --allow-net main.ts serve
 ```
+
+`deno task mcp:http` is an optional development alias for the same command.
 
 The default listener is `0.0.0.0:8000`. In another shell, run the protocol smoke test:
 
@@ -116,8 +118,9 @@ Self-hosted listener settings are deliberately separate from application policy:
 
 ### Deno Deploy
 
-Deno Deploy is the canonical hosted runtime. The repository deployment configuration selects `hosted.ts` as the
-runtime entry point.
+Deno Deploy is the canonical hosted runtime. The repository deployment configuration selects `serverless.ts` as the
+runtime entry point. The module starts managed `Deno.serve` only when Deno Deploy executes it as the main module;
+importing it does not create a listener.
 
 Provision `MCP_AUTH_TOKEN` and any non-default runtime values as application environment secrets, then deploy with
 a Deno Deploy token available through `DENO_DEPLOY_TOKEN`:
@@ -154,8 +157,7 @@ docker run --rm --name ai-disclosure-mcp \
 	ai-disclosure-mcp:local
 ```
 
-The image runs the same `hosted.ts` entry point as Deno Deploy, uses an unprivileged user, and checks `/readyz`
-through its container health check.
+The image runs `main.ts serve`, uses an unprivileged user, and checks `/readyz` through its container health check.
 
 For a host service, install `deploy/systemd/ai-disclosure-mcp.service` and create a dedicated `ai-disclosure-mcp`
 user. Store runtime values in `/etc/ai-disclosure-mcp/environment`, owned by root and readable only by the service
@@ -175,6 +177,9 @@ providers. Register the repository entry point directly:
 codex mcp add ai-disclosure-model-context -- \
 	deno run --allow-env --allow-read /absolute/path/to/ai-disclosure/main.ts
 ```
+
+The no-argument command remains backward compatible. `main.ts stdio` selects the same mode explicitly, and
+`deno task mcp` is an optional alias for the explicit command.
 
 Without request metadata, stdio checks sources in this order:
 
@@ -252,7 +257,7 @@ prerequisite and must never be inspected, shared, or committed.
   intended trust boundary.
 - `405 Method Not Allowed` on `/mcp`: expected for GET and DELETE; use POST with Streamable HTTP.
 - Deno Deploy serves stdio or fails during warming: inspect the application-level build configuration. An existing
-  application setting can override `deno.jsonc`; set its runtime entrypoint to `hosted.ts` and redeploy.
+  application setting can override `deno.jsonc`; set its runtime entrypoint to `serverless.ts` and redeploy.
 - Wrangler cannot resolve MCP SDK or Zod imports: use the committed `deploy:cloudflare` task. A bare
   `wrangler deploy` does not consume Deno's import map unless the npm modules are materialized.
 - Health succeeds but MCP fails: health endpoints intentionally bypass MCP authentication and only confirm handler
@@ -285,3 +290,15 @@ deno task coverage:integration
 
 Raw coverage profiles are stored in `coverage/unit/` and `coverage/integration/`. Unit line, branch, and function
 coverage must each remain at least 90%; integration coverage must remain at least 80%.
+
+## Entrypoint migration
+
+The repository exposes exactly two root-level TypeScript program files:
+
+- `main.ts` for long-lived Deno process startup (`stdio` and `serve`); and
+- `serverless.ts` for Deno Deploy and Cloudflare Workers.
+
+Custom commands that previously invoked `hosted.ts` must use `main.ts serve`. Custom Cloudflare definitions that
+previously referenced `cloudflare/worker.ts` must use `serverless.ts`. Application modules, tests, runtime
+adapters, and smoke utilities live under `src/`; adding another root-level TypeScript runtime module is
+unsupported.

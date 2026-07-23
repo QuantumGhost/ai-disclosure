@@ -1,7 +1,7 @@
-import { createJsonTelemetrySink, type TelemetrySink } from "../src/hosted/capabilities.ts";
-import { type HostedRuntimeBindings, parseHostedRuntimeBindings } from "../src/hosted/bindings.ts";
-import type { HostedRuntimeConfig } from "../src/hosted/config.ts";
-import { createHostedRequestHandler, type HostedRequestHandler } from "../src/hosted/handler.ts";
+import { createJsonTelemetrySink, type TelemetrySink } from "./capabilities.ts";
+import { type HostedRuntimeBindings, parseHostedRuntimeBindings } from "./bindings.ts";
+import type { HostedRuntimeConfig } from "./config.ts";
+import { createHostedRequestHandler, type HostedRequestHandler } from "./handler.ts";
 
 export type CloudflareHostedEnvironment = HostedRuntimeBindings;
 
@@ -36,5 +36,3 @@ export function createCloudflareWorker(options: CloudflareWorkerOptions = {}): C
 		},
 	};
 }
-
-export default createCloudflareWorker();

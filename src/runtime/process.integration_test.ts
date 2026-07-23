@@ -96,7 +96,7 @@ Deno.test("self-hosted Deno entry point enforces HTTP security and emits sanitiz
 
 Deno.test("self-hosted Deno entry point rejects invalid listener ports", async () => {
 	const child = new Deno.Command("deno", {
-		args: ["run", "--allow-env", "--allow-net", "hosted.ts"],
+		args: ["run", "--allow-env", "--allow-net", "main.ts", "serve"],
 		stdout: "piped",
 		stderr: "piped",
 		env: {
@@ -110,13 +110,30 @@ Deno.test("self-hosted Deno entry point rejects invalid listener ports", async (
 	assertStringIncludes(new TextDecoder().decode(output.stderr), "PORT must be an integer between 0 and 65535.");
 });
 
+Deno.test("process entry point rejects unsupported modes before starting a transport", async () => {
+	const output = await new Deno.Command("deno", {
+		args: ["run", "--allow-env", "--allow-net", "main.ts", "unsupported"],
+		stdout: "piped",
+		stderr: "piped",
+		env: {
+			MCP_AUTH_TOKEN: AUTH_TOKEN,
+		},
+	}).output();
+
+	assertEquals(output.code, 64);
+	assertStringIncludes(
+		new TextDecoder().decode(output.stderr),
+		"Usage: deno run [permissions] main.ts [stdio|serve]",
+	);
+});
+
 Deno.test("hosted smoke runner verifies protocol scenarios and reports latency percentiles", async () => {
 	await withHostedServer({
 		MCP_AUTH_TOKEN: AUTH_TOKEN,
 		MCP_TELEMETRY_ENABLED: "false",
 	}, async (port) => {
 		const output = await new Deno.Command("deno", {
-			args: ["run", "--allow-env", "--allow-net", "scripts/hosted_smoke.ts"],
+			args: ["run", "--allow-env", "--allow-net", "src/smoke/hosted.ts"],
 			stdout: "piped",
 			stderr: "piped",
 			env: {
@@ -155,7 +172,7 @@ async function withHostedServer(
 ): Promise<HostedProcessOutput> {
 	const port = reserveLoopbackPort();
 	const child = new Deno.Command("deno", {
-		args: ["run", "--allow-env", "--allow-net", "hosted.ts"],
+		args: ["run", "--allow-env", "--allow-net", "main.ts", "serve"],
 		stdout: "piped",
 		stderr: "piped",
 		env: {
