@@ -122,15 +122,18 @@ Deno Deploy is the canonical hosted runtime. The repository deployment configura
 runtime entry point. The module starts managed `Deno.serve` only when Deno Deploy executes it as the main module;
 importing it does not create a listener.
 
-Provision `MCP_AUTH_TOKEN` and any non-default runtime values as application environment secrets, then deploy with
-a Deno Deploy token available through `DENO_DEPLOY_TOKEN`:
+Provision `MCP_AUTH_TOKEN` and any non-default runtime values as application environment secrets. Configure the
+deployment target and provide a Deno Deploy token through the environment before deploying:
 
 ```bash
+export DENO_DEPLOY_ORG=example-org
+export DENO_DEPLOY_APP=example-app
 deno task deploy:deno
 ```
 
-The deployment task targets the `quantumghost/ai-disclosure-mcp` application and waits for the production revision.
-Keep environment files containing runtime values outside version control.
+The deployment task requires `DENO_DEPLOY_ORG`, `DENO_DEPLOY_APP`, and `DENO_DEPLOY_TOKEN`, then waits for the
+production revision. The hosted deployment workflow reads the organization and application from repository
+variables with the same names. Keep environment files containing runtime values outside version control.
 
 ### Cloudflare Workers
 

@@ -40,6 +40,8 @@ jobs:
       - run: deno task deploy:deno
         env:
           DENO_DEPLOY_TOKEN: ${{ secrets.DENO_DEPLOY_TOKEN }}
+          DENO_DEPLOY_ORG: ${{ vars.DENO_DEPLOY_ORG }}
+          DENO_DEPLOY_APP: ${{ vars.DENO_DEPLOY_APP }}
 
   cloudflare-workers:
     if: inputs.target == 'all' || inputs.target == 'cloudflare-workers'

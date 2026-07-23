@@ -10,7 +10,12 @@ Deno.test("deployment manifests use only the process and serverless entrypoints 
 
 	assertStringIncludes(denoConfig, '"mcp": "deno run --allow-env --allow-read main.ts stdio"');
 	assertStringIncludes(denoConfig, '"mcp:http": "deno run --allow-env --allow-net main.ts serve"');
-	assertStringIncludes(denoConfig, "--app ai-disclosure-mcp");
+	assertStringIncludes(
+		denoConfig,
+		'"deploy:deno": "deno run --allow-env=DENO_DEPLOY_ORG,DENO_DEPLOY_APP --allow-run=deno src/deploy/deno_command.ts"',
+	);
+	assertEquals(/^\s*"org"\s*:/m.test(denoConfig), false);
+	assertEquals(/^\s*"app"\s*:/m.test(denoConfig), false);
 	assertStringIncludes(denoConfig, '"runtime": {\n\t\t\t"entrypoint": "serverless.ts"\n\t\t}');
 	assertStringIncludes(
 		denoConfig,
@@ -31,6 +36,8 @@ Deno.test("deployment manifests use only the process and serverless entrypoints 
 	assertStringIncludes(systemdService, "KillSignal=SIGTERM");
 	assertStringIncludes(caddyConfig, "reverse_proxy 127.0.0.1:8000");
 	assertStringIncludes(workflow, "deno task deploy:deno");
+	assertStringIncludes(workflow, "DENO_DEPLOY_ORG: ${{ vars.DENO_DEPLOY_ORG }}");
+	assertStringIncludes(workflow, "DENO_DEPLOY_APP: ${{ vars.DENO_DEPLOY_APP }}");
 	assertStringIncludes(workflow, "deno task deploy:cloudflare");
 
 	const rootTypeScriptFiles = [];

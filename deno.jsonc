@@ -1,10 +1,10 @@
 {
 	"tasks": {
-		"check": "deno check main.ts serverless.ts src/smoke/hosted.ts src/smoke/codex.ts",
+		"check": "deno check main.ts serverless.ts src/deploy/deno_command.ts src/smoke/hosted.ts src/smoke/codex.ts",
 		"test": "deno task test:unit && deno task test:integration",
-		"test:unit": "deno test --coverage=coverage/unit --clean --coverage-raw-data-only src/context.test.ts src/server.test.ts src/hosted/config.test.ts src/hosted/handler.test.ts src/hosted/adapters.test.ts src/hosted/capabilities.test.ts src/hosted/codex_smoke.test.ts src/hosted/process.test.ts src/runtime/process_mode.test.ts",
+		"test:unit": "deno test --coverage=coverage/unit --clean --coverage-raw-data-only src/context.test.ts src/server.test.ts src/deploy/deno.test.ts src/hosted/config.test.ts src/hosted/handler.test.ts src/hosted/adapters.test.ts src/hosted/capabilities.test.ts src/hosted/codex_smoke.test.ts src/hosted/process.test.ts src/runtime/process_mode.test.ts",
 		"test:integration": "deno test --coverage=coverage/integration --clean --coverage-raw-data-only --allow-env --allow-read --allow-write=./tmp --allow-run=deno --allow-net=127.0.0.1 src/context.integration_test.ts src/runtime/main.integration_test.ts src/runtime/process.integration_test.ts src/runtime/serverless.integration_test.ts src/runtime/deployment.integration_test.ts src/runtime/cloudflare_bundle.integration_test.ts",
-		"coverage:prepare": "deno cache --frozen --no-remote main.ts serverless.ts src/smoke/hosted.ts src/smoke/codex.ts",
+		"coverage:prepare": "deno cache --frozen --no-remote main.ts serverless.ts src/deploy/deno.ts src/deploy/deno_command.ts src/smoke/hosted.ts src/smoke/codex.ts",
 		"coverage:unit": "deno task coverage:prepare && deno coverage --threshold=90 coverage/unit/",
 		"coverage:integration": "deno task coverage:prepare && deno coverage --threshold=80 coverage/integration/",
 		"fmt": "deno fmt",
@@ -12,16 +12,14 @@
 		"mcp:http": "deno run --allow-env --allow-net main.ts serve",
 		"smoke:hosted": "deno run --allow-env --allow-net src/smoke/hosted.ts",
 		"smoke:codex": "deno run --allow-env --allow-net --allow-run=codex --allow-read=temp/codex src/smoke/codex.ts",
-		"deploy:deno": "deno deploy --json --non-interactive --org quantumghost --app ai-disclosure-mcp --prod --config deno.jsonc .",
+		"deploy:deno": "deno run --allow-env=DENO_DEPLOY_ORG,DENO_DEPLOY_APP --allow-run=deno src/deploy/deno_command.ts",
 		"deploy:cloudflare": "deno run --node-modules-dir=auto -A npm:wrangler@^4.33.2 deploy --config wrangler.jsonc"
 	},
 	"deploy": {
-		"org": "quantumghost",
 		"runtime": {
 			"entrypoint": "serverless.ts"
 		},
-		"exclude": [".git/", ".local/", "coverage/", "temp/"],
-		"app": "ai-disclosure-mcp"
+		"exclude": [".git/", ".local/", "coverage/", "temp/"]
 	},
 	"coverage": {
 		"thresholds": {
@@ -49,4 +47,3 @@
 		"exclude": ["temp/"]
 	}
 }
-
