@@ -191,12 +191,14 @@ Deno.test("local resolver prefers request metadata before environment fallback",
 	});
 
 	assertEquals(
-		await resolver.resolve({
-			"x-codex-turn-metadata": {
-				model: "request-model",
-				reasoning_effort: "high",
-			},
-		}),
+		await resolver.resolve(
+			parseCodexTurnMetadata({
+				"x-codex-turn-metadata": {
+					model: "request-model",
+					reasoning_effort: "high",
+				},
+			}) ?? undefined,
+		),
 		{
 			status: "known",
 			model: "request-model",

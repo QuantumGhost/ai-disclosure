@@ -1,15 +1,20 @@
 import { z } from "zod";
 import type { ModelContext } from "../context.ts";
+import { JsonObjectSchema, type JsonValue, JsonValueSchema } from "../json.ts";
 
 const TURN_METADATA_KEY = "x-codex-turn-metadata";
-const JsonObjectSchema = z.record(z.unknown());
-const JsonRpcRequestSchema = z.object({
-	method: z.string(),
-	params: JsonObjectSchema,
-}).passthrough();
+const JsonRpcToolCallSchema = z.object({
+	method: z.literal("tools/call"),
+	params: z.object({
+		_meta: JsonValueSchema.optional(),
+	}).passthrough().transform(({ _meta }) => {
+		const meta = JsonObjectSchema.safeParse(_meta);
+		return { meta: meta.success ? meta.data : {} };
+	}),
+}).passthrough().transform(({ params }) => ({ meta: params.meta }));
 const CodexTurnMetadataSchema = z.object({
 	model: z.string().trim().min(1),
-}).passthrough();
+}).passthrough().transform(({ model }) => ({ model }));
 const ModelContextSchema = z.object({
 	status: z.enum(["known", "unknown", "unavailable"]),
 	model: z.string().nullable(),
@@ -17,11 +22,20 @@ const ModelContextSchema = z.object({
 	source: z.string(),
 	reason: z.string().optional(),
 });
+
+export const CODEX_SMOKE_SERVERS = [
+	"hosted_known",
+	"hosted_unknown",
+	"hosted_unavailable",
+] as const;
+
+export type CodexSmokeServer = typeof CODEX_SMOKE_SERVERS[number];
+
 const CompletedCodexToolEventSchema = z.object({
 	type: z.literal("item.completed"),
 	item: z.object({
 		type: z.literal("mcp_tool_call"),
-		server: z.string(),
+		server: z.enum(CODEX_SMOKE_SERVERS),
 		tool: z.literal("get_coding_agent_model_context"),
 		status: z.literal("completed"),
 		result: z.object({
@@ -29,12 +43,6 @@ const CompletedCodexToolEventSchema = z.object({
 		}),
 	}),
 });
-
-export const CODEX_SMOKE_SERVERS = [
-	"hosted_known",
-	"hosted_unknown",
-	"hosted_unavailable",
-] as const;
 
 export type CodexSmokeScenario = "known" | "unknown" | "unavailable";
 
@@ -45,7 +53,7 @@ export type CodexSmokeArgsOptions = {
 	proxyBaseUrl: string;
 };
 
-export function rewriteCodexSmokeRequest(payload: unknown, scenario: CodexSmokeScenario): unknown {
+export function rewriteCodexSmokeRequest(payload: JsonValue, scenario: CodexSmokeScenario): JsonValue {
 	if (scenario === "known") {
 		return payload;
 	}
@@ -53,13 +61,14 @@ export function rewriteCodexSmokeRequest(payload: unknown, scenario: CodexSmokeS
 		return payload.map((item) => rewriteCodexSmokeRequest(item, scenario));
 	}
 
-	const request = JsonRpcRequestSchema.safeParse(payload);
-	if (!request.success || request.data.method !== "tools/call") {
+	const requestObject = JsonObjectSchema.safeParse(payload);
+	const toolCall = JsonRpcToolCallSchema.safeParse(payload);
+	if (!requestObject.success || !toolCall.success) {
 		return payload;
 	}
 
-	const meta = JsonObjectSchema.safeParse(request.data.params._meta);
-	const rewrittenMeta = meta.success ? { ...meta.data } : {};
+	const params = JsonObjectSchema.parse(requestObject.data.params);
+	const rewrittenMeta = { ...toolCall.data.meta };
 	if (scenario === "unavailable") {
 		delete rewrittenMeta[TURN_METADATA_KEY];
 	} else {
@@ -68,41 +77,48 @@ export function rewriteCodexSmokeRequest(payload: unknown, scenario: CodexSmokeS
 	}
 
 	return {
-		...request.data,
+		...requestObject.data,
 		params: {
-			...request.data.params,
+			...params,
 			_meta: rewrittenMeta,
 		},
 	};
 }
 
-export function extractCodexSmokeResults(output: string): Record<string, ModelContext> {
-	const results: Record<string, ModelContext> = {};
+export function extractCodexSmokeResults(output: string): Record<CodexSmokeServer, ModelContext> {
+	const results = new Map<CodexSmokeServer, ModelContext>();
 	for (const line of output.split("\n")) {
 		if (line.trim() === "") {
 			continue;
 		}
 
-		let value: unknown;
+		let event: ReturnType<typeof CompletedCodexToolEventSchema.safeParse>;
 		try {
-			value = JSON.parse(line);
+			event = CompletedCodexToolEventSchema.safeParse(JSON.parse(line));
 		} catch {
 			continue;
 		}
-		const event = CompletedCodexToolEventSchema.safeParse(value);
-		if (
-			event.success && CODEX_SMOKE_SERVERS.includes(event.data.item.server as typeof CODEX_SMOKE_SERVERS[number])
-		) {
-			results[event.data.item.server] = event.data.item.result.structured_content;
+		if (event.success) {
+			results.set(event.data.item.server, event.data.item.result.structured_content);
 		}
 	}
 
-	for (const server of CODEX_SMOKE_SERVERS) {
-		if (results[server] === undefined) {
-			throw new Error(`Missing completed Codex MCP tool result for ${server}.`);
-		}
+	return {
+		hosted_known: requireCodexSmokeResult(results, "hosted_known"),
+		hosted_unknown: requireCodexSmokeResult(results, "hosted_unknown"),
+		hosted_unavailable: requireCodexSmokeResult(results, "hosted_unavailable"),
+	};
+}
+
+function requireCodexSmokeResult(
+	results: Map<CodexSmokeServer, ModelContext>,
+	server: CodexSmokeServer,
+): ModelContext {
+	const result = results.get(server);
+	if (result === undefined) {
+		throw new Error(`Missing completed Codex MCP tool result for ${server}.`);
 	}
-	return results;
+	return result;
 }
 
 export function buildCodexSmokeArgs(options: CodexSmokeArgsOptions): string[] {

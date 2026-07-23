@@ -1,6 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { RequestMeta } from "@modelcontextprotocol/sdk/types.js";
 
-import { createLocalModelContextResolver, type ModelContext, type ModelContextResolver } from "./context.ts";
+import {
+	createLocalModelContextResolver,
+	type ModelContext,
+	type ModelContextResolver,
+	parseCodexTurnMetadata,
+} from "./context.ts";
 
 export const SERVER_NAME = "coding-agent-model-context";
 export const SERVER_VERSION = "0.1.0";
@@ -18,7 +24,7 @@ type ModelContextToolResponse = {
 };
 
 type ModelContextRequestExtra = {
-	_meta?: Record<string, unknown>;
+	_meta?: RequestMeta;
 	signal?: AbortSignal;
 };
 
@@ -59,7 +65,7 @@ export function createModelContextServer(
 			inputSchema: {},
 		},
 		async (_arguments: Record<string, never>, extra: ModelContextRequestExtra) =>
-			buildModelContextToolResponse(await resolver.resolve(extra._meta, extra.signal)),
+			buildModelContextToolResponse(await resolveModelContext(resolver, extra)),
 	);
 
 	if (includeResource) {
@@ -72,7 +78,7 @@ export function createModelContextServer(
 				mimeType: "application/json",
 			},
 			async (uri: URL, extra: ModelContextRequestExtra) => {
-				const modelContext = await resolver.resolve(extra._meta, extra.signal);
+				const modelContext = await resolveModelContext(resolver, extra);
 				return {
 					contents: [
 						{
@@ -87,4 +93,12 @@ export function createModelContextServer(
 	}
 
 	return server;
+}
+
+function resolveModelContext(
+	resolver: ModelContextResolver,
+	extra: ModelContextRequestExtra,
+): Promise<ModelContext> {
+	const requestContext = parseCodexTurnMetadata(extra._meta) ?? undefined;
+	return resolver.resolve(requestContext, extra.signal);
 }

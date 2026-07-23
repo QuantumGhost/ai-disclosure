@@ -1,6 +1,10 @@
 import { assertEquals, assertThrows } from "@std/assert";
+import { z } from "zod";
 
+import { ModelContextSchema } from "../context.ts";
+import type { JsonValue } from "../json.ts";
 import { createJsonTelemetrySink, type TelemetrySink } from "./capabilities.ts";
+import { parseHostedRuntimeBindings } from "./bindings.ts";
 import { createCloudflareWorker, parseCloudflareHostedRuntimeConfig } from "./cloudflare.ts";
 import { createDenoHostedRequestHandler, readDenoHostedRuntimeConfig } from "./deno.ts";
 import { MCP_PATH } from "./handler.ts";
@@ -20,6 +24,15 @@ const BINDINGS: Record<string, string | undefined> = {
 const NOOP_TELEMETRY: TelemetrySink = {
 	record(): void {},
 };
+const TEST_EXECUTION_CONTEXT = {
+	waitUntil(_promise: Promise<void>): void {},
+	passThroughOnException(): void {},
+};
+const ToolResponseSchema = z.object({
+	result: z.object({
+		structuredContent: ModelContextSchema,
+	}),
+});
 
 Deno.test("Deno and Cloudflare bindings produce identical hosted runtime configuration", () => {
 	const denoConfig = readDenoHostedRuntimeConfig({
@@ -58,7 +71,7 @@ Deno.test("hosted bindings apply defaults and reject non-string values", () => {
 	);
 	assertThrows(
 		() =>
-			parseCloudflareHostedRuntimeConfig({
+			parseHostedRuntimeBindings({
 				MCP_AUTH_TOKEN: AUTH_TOKEN,
 				MCP_MAX_REQUEST_BYTES: 65_536,
 			}),
@@ -87,12 +100,12 @@ Deno.test("Deno and Cloudflare adapters expose the same hosted MCP behavior", as
 
 	const [denoResponse, cloudflareResponse] = await Promise.all([
 		denoHandler(createMcpRequest(requestBody)),
-		cloudflareWorker.fetch(createMcpRequest(requestBody), BINDINGS, {}),
+		cloudflareWorker.fetch(createMcpRequest(requestBody), BINDINGS, TEST_EXECUTION_CONTEXT),
 	]);
 	assertEquals(denoResponse.status, 200);
 	assertEquals(cloudflareResponse.status, 200);
-	const denoBody = await denoResponse.json();
-	const cloudflareBody = await cloudflareResponse.json();
+	const denoBody = ToolResponseSchema.parse(await denoResponse.json());
+	const cloudflareBody = ToolResponseSchema.parse(await cloudflareResponse.json());
 	assertEquals(denoBody, cloudflareBody);
 	assertEquals(denoBody.result.structuredContent.model, null);
 });
@@ -105,7 +118,7 @@ Deno.test("Cloudflare adapter composes its default telemetry sink", async () => 
 			MCP_AUTH_TOKEN: AUTH_TOKEN,
 			MCP_TELEMETRY_ENABLED: "false",
 		},
-		{},
+		TEST_EXECUTION_CONTEXT,
 	);
 
 	assertEquals(response.status, 200);
@@ -130,7 +143,7 @@ Deno.test("createJsonTelemetrySink serializes only the normalized telemetry even
 	})]);
 });
 
-function createMcpRequest(body: unknown): Request {
+function createMcpRequest(body: JsonValue): Request {
 	return new Request(`https://mcp.example${MCP_PATH}`, {
 		method: "POST",
 		headers: {

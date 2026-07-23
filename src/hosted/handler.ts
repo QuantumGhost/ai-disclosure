@@ -1,7 +1,9 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import {
 	createHostedModelContextResolver,
+	type ModelContext,
 	type ModelContextResolver,
 	type ModelContextStatus,
 } from "../context.ts";
@@ -25,6 +27,9 @@ const SUPPORTED_TELEMETRY_METHODS = new Set([
 	"tools/list",
 	"tools/call",
 ]);
+const McpRequestBodySchema = JSONRPCMessageSchema.or(JSONRPCMessageSchema.array());
+
+type McpRequestBody = JSONRPCMessage | JSONRPCMessage[];
 
 export type HostedRequestHandlerOptions = {
 	config: HostedRuntimeConfig;
@@ -36,9 +41,20 @@ export type HostedRequestHandlerOptions = {
 export type HostedRequestHandler = (request: Request) => Promise<Response>;
 
 type ParsedMcpRequest = {
-	body: unknown;
+	body: McpRequestBody;
 	method: string;
 };
+
+type JsonResponseBody =
+	| { status: "ok" | "ready" }
+	| {
+		jsonrpc: "2.0";
+		error: {
+			code: number;
+			message: string;
+		};
+		id: null;
+	};
 
 type HandlerResult = {
 	response: Response;
@@ -159,8 +175,8 @@ async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 
 		let availability: ModelContextStatus | undefined;
 		const requestResolver: ModelContextResolver = {
-			async resolve(requestMetadata?: unknown, signal?: AbortSignal) {
-				const modelContext = await options.resolver.resolve(requestMetadata, signal);
+			async resolve(requestContext?: ModelContext, signal?: AbortSignal) {
+				const modelContext = await options.resolver.resolve(requestContext, signal);
 				availability = modelContext.status;
 				return modelContext;
 			},
@@ -201,7 +217,10 @@ async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 				response: jsonErrorResponse(413, "Request body is too large."),
 				outcome: "request_too_large",
 			};
-		} else if (error instanceof SyntaxError || error instanceof InvalidContentLengthError) {
+		} else if (
+			error instanceof SyntaxError || error instanceof InvalidContentLengthError ||
+			error instanceof InvalidMcpRequestError
+		) {
 			handlerResult = {
 				response: jsonErrorResponse(400, "Request body is not valid JSON."),
 				outcome: "invalid_request",
@@ -354,15 +373,18 @@ async function readMcpRequest(request: Request, maxRequestBytes: number): Promis
 		offset += chunk.byteLength;
 	}
 
-	const body = JSON.parse(new TextDecoder().decode(requestBytes));
+	const parsedBody = McpRequestBodySchema.safeParse(JSON.parse(new TextDecoder().decode(requestBytes)));
+	if (!parsedBody.success) {
+		throw new InvalidMcpRequestError();
+	}
 	return {
-		body,
-		method: readTelemetryMethod(body),
+		body: parsedBody.data,
+		method: readTelemetryMethod(parsedBody.data),
 	};
 }
 
-function readTelemetryMethod(body: unknown): string {
-	if (typeof body !== "object" || body === null || Array.isArray(body) || !("method" in body)) {
+function readTelemetryMethod(body: McpRequestBody): string {
+	if (Array.isArray(body) || !("method" in body)) {
 		return "unknown";
 	}
 
@@ -376,19 +398,25 @@ function classifyTransportOutcome(response: Response): HostedTelemetryOutcome {
 
 function raceWithAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
 	if (signal.aborted) {
-		return Promise.reject(signal.reason);
+		return Promise.reject(requestAbortReason(signal));
 	}
 
 	return Promise.race([
 		operation,
 		new Promise<T>((_resolve, reject) => {
-			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+			signal.addEventListener("abort", () => reject(requestAbortReason(signal)), { once: true });
 		}),
 	]);
 }
 
-function requestAbortReason(signal: AbortSignal): unknown {
-	return signal.reason ?? new DOMException("Client closed the request.", "AbortError");
+function requestAbortReason(signal: AbortSignal): DOMException {
+	if (signal.reason instanceof DOMException) {
+		return signal.reason;
+	}
+	if (signal.reason instanceof Error) {
+		return new DOMException(signal.reason.message, "AbortError");
+	}
+	return new DOMException("Client closed the request.", "AbortError");
 }
 
 function withCors(response: Response, allowedOrigin: string | null): Response {
@@ -406,7 +434,7 @@ function withCors(response: Response, allowedOrigin: string | null): Response {
 	});
 }
 
-function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
+function jsonResponse(body: JsonResponseBody, init: ResponseInit = {}): Response {
 	const headers = new Headers(init.headers);
 	headers.set("content-type", "application/json");
 	return new Response(JSON.stringify(body), { ...init, headers });
@@ -426,3 +454,5 @@ function jsonErrorResponse(status: number, message: string, headers?: HeadersIni
 class RequestBodyTooLargeError extends Error {}
 
 class InvalidContentLengthError extends Error {}
+
+class InvalidMcpRequestError extends Error {}

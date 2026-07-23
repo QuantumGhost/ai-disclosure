@@ -6,6 +6,7 @@ import {
 	extractCodexSmokeResults,
 	rewriteCodexSmokeRequest,
 } from "../hosted/codex_smoke.ts";
+import { JsonValueSchema } from "../json.ts";
 
 const SmokeConfigSchema = z.object({
 	targetUrl: z.string().url().refine((value) => {
@@ -38,7 +39,10 @@ if (import.meta.main) {
 		port: 0,
 		onListen() {},
 	}, (request) => proxyCodexRequest(request, config.targetUrl));
-	const proxyAddress = proxy.addr as Deno.NetAddr;
+	const proxyAddress = proxy.addr;
+	if (proxyAddress.transport !== "tcp") {
+		throw new Error("Codex smoke proxy did not start with a TCP listener.");
+	}
 	const startedAt = performance.now();
 
 	try {
@@ -153,7 +157,7 @@ function rewriteJsonBody(body: string, scenario: CodexSmokeScenario): string {
 		return body;
 	}
 	try {
-		const payload = JSON.parse(body);
+		const payload = JsonValueSchema.parse(JSON.parse(body));
 		return JSON.stringify(rewriteCodexSmokeRequest(payload, scenario));
 	} catch {
 		return body;

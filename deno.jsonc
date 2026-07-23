@@ -1,10 +1,11 @@
 {
 	"tasks": {
 		"check": "deno check main.ts serverless.ts src/deploy/cloudflare_command.ts src/deploy/deno_command.ts src/smoke/hosted.ts src/smoke/codex.ts",
+		"lint": "deno lint",
 		"test": "deno task test:unit && deno task test:integration",
-		"test:unit": "deno test --coverage=coverage/unit --clean --coverage-raw-data-only src/context.test.ts src/server.test.ts src/deploy/cloudflare.test.ts src/deploy/deno.test.ts src/hosted/config.test.ts src/hosted/handler.test.ts src/hosted/adapters.test.ts src/hosted/capabilities.test.ts src/hosted/codex_smoke.test.ts src/hosted/process.test.ts src/runtime/process_mode.test.ts",
+		"test:unit": "deno test --coverage=coverage/unit --clean --coverage-raw-data-only src/context.test.ts src/server.test.ts src/deploy/cloudflare.test.ts src/deploy/deno.test.ts src/hosted/config.test.ts src/hosted/handler.test.ts src/hosted/adapters.test.ts src/hosted/capabilities.test.ts src/hosted/codex_smoke.test.ts src/hosted/process.test.ts src/runtime/process_mode.test.ts src/tooling/lint/plugin.test.ts",
 		"test:integration": "deno test --coverage=coverage/integration --clean --coverage-raw-data-only --allow-env --allow-read --allow-write=./tmp --allow-run=deno --allow-net=127.0.0.1 src/context.integration_test.ts src/runtime/main.integration_test.ts src/runtime/process.integration_test.ts src/runtime/serverless.integration_test.ts src/runtime/deployment.integration_test.ts src/runtime/cloudflare_bundle.integration_test.ts",
-		"coverage:prepare": "deno cache --frozen --no-remote main.ts serverless.ts src/deploy/cloudflare.ts src/deploy/cloudflare_command.ts src/deploy/deno.ts src/deploy/deno_command.ts src/smoke/hosted.ts src/smoke/codex.ts",
+		"coverage:prepare": "deno cache --frozen --no-remote main.ts serverless.ts src/deploy/cloudflare.ts src/deploy/cloudflare_command.ts src/deploy/deno.ts src/deploy/deno_command.ts src/smoke/hosted.ts src/smoke/codex.ts src/tooling/lint/plugin.ts",
 		"coverage:unit": "deno task coverage:prepare && deno coverage --threshold=90 coverage/unit/",
 		"coverage:integration": "deno task coverage:prepare && deno coverage --threshold=80 coverage/integration/",
 		"fmt": "deno fmt",
@@ -28,10 +29,33 @@
 			"functions": 80
 		}
 	},
+	"lint": {
+		"include": ["main.ts", "serverless.ts", "src/"],
+		"plugins": ["./src/tooling/lint/plugin.ts"],
+		"rules": {
+			"include": [
+				"ban-ts-comment",
+				"ban-types",
+				"ban-untagged-ignore",
+				"ban-unused-ignore",
+				"no-explicit-any",
+				"no-non-null-assertion",
+				"ai-disclosure/no-object-type",
+				"ai-disclosure/no-unsafe-type-assertion",
+				"ai-disclosure/no-unvalidated-unknown",
+				"ai-disclosure/require-validated-json",
+				"ai-disclosure/no-type-safety-ignore"
+			]
+		}
+	},
 	"imports": {
+		"@modelcontextprotocol/sdk/client/index.js": "npm:@modelcontextprotocol/sdk@^1.20.0/client/index.js",
+		"@modelcontextprotocol/sdk/client/stdio.js": "npm:@modelcontextprotocol/sdk@^1.20.0/client/stdio.js",
+		"@modelcontextprotocol/sdk/inMemory.js": "npm:@modelcontextprotocol/sdk@^1.20.0/inMemory.js",
 		"@modelcontextprotocol/sdk/server/mcp.js": "npm:@modelcontextprotocol/sdk@^1.20.0/server/mcp.js",
 		"@modelcontextprotocol/sdk/server/stdio.js": "npm:@modelcontextprotocol/sdk@^1.20.0/server/stdio.js",
 		"@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js": "npm:@modelcontextprotocol/sdk@^1.20.0/server/webStandardStreamableHttp.js",
+		"@modelcontextprotocol/sdk/types.js": "npm:@modelcontextprotocol/sdk@^1.20.0/types.js",
 		"@std/assert": "jsr:@std/assert@^1.0.14",
 		"@std/assert/": "jsr:@std/assert@^1.0.14/",
 		"zod": "npm:zod@^3.25.76"

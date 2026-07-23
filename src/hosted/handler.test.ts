@@ -1,6 +1,8 @@
 import { assertEquals } from "@std/assert";
+import { z } from "zod";
 
-import type { ModelContextResolver } from "../context.ts";
+import { type ModelContext, type ModelContextResolver, ModelContextSchema } from "../context.ts";
+import type { JsonValue } from "../json.ts";
 import { MODEL_CONTEXT_TOOL_NAME } from "../server.ts";
 import { FixedWindowRateLimiter, type HostedTelemetryEvent } from "./capabilities.ts";
 import { parseHostedRuntimeConfig } from "./config.ts";
@@ -8,6 +10,21 @@ import { createHostedRequestHandler, HEALTH_PATH, MCP_PATH, READINESS_PATH } fro
 
 const AUTH_TOKEN = "test-token-with-at-least-32-characters";
 const PROTOCOL_VERSION = "2025-06-18";
+const StatusResponseSchema = z.object({ status: z.enum(["ok", "ready"]) });
+const JsonRpcErrorResponseSchema = z.object({
+	error: z.object({ message: z.string() }),
+});
+const ToolListResponseSchema = z.object({
+	result: z.object({
+		tools: z.array(z.object({ name: z.string() })),
+	}),
+});
+const ToolResponseSchema = z.object({
+	result: z.object({
+		structuredContent: ModelContextSchema,
+	}),
+});
+const BatchToolResponseSchema = z.array(ToolResponseSchema);
 
 Deno.test("hosted handler exposes health checks and rejects stateless session methods", async () => {
 	const handler = createTestHandler();
@@ -63,6 +80,21 @@ Deno.test("hosted handler rejects malformed HTTP request metadata", async () => 
 	);
 });
 
+Deno.test("hosted handler rejects JSON that is not a JSON-RPC message before dispatch", async () => {
+	const events: HostedTelemetryEvent[] = [];
+	const handler = createTestHandler({
+		telemetry: {
+			record(event): void {
+				events.push(event);
+			},
+		},
+	});
+	const response = await handler(createMcpRequest({ method: "tools/call" }));
+
+	assertEquals(response.status, 400);
+	assertEquals(events.map((event) => event.method), ["unknown"]);
+});
+
 Deno.test("hosted handler sanitizes unexpected application errors", async () => {
 	const handler = createHostedRequestHandler({
 		config: parseHostedRuntimeConfig({ authToken: AUTH_TOKEN }),
@@ -75,7 +107,7 @@ Deno.test("hosted handler sanitizes unexpected application errors", async () => 
 
 	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high")));
 	assertEquals(response.status, 500);
-	assertEquals((await response.json()).error.message, "Internal server error.");
+	assertEquals(JsonRpcErrorResponseSchema.parse(await response.json()).error.message, "Internal server error.");
 });
 
 Deno.test("hosted handler authenticates and validates Origin before MCP dispatch", async () => {
@@ -136,12 +168,12 @@ Deno.test("hosted handler processes the stateless MCP lifecycle with direct JSON
 		method: "tools/list",
 		params: {},
 	}));
-	const toolsBody = await toolsResponse.json();
+	const toolsBody = ToolListResponseSchema.parse(await toolsResponse.json());
 	assertEquals(toolsResponse.status, 200);
 	assertEquals(toolsBody.result.tools.map((tool: { name: string }) => tool.name), [MODEL_CONTEXT_TOOL_NAME]);
 
 	const toolResponse = await handler(createMcpRequest(createToolCall(3, "gpt-5.6-sol", "high")));
-	const toolBody = await toolResponse.json();
+	const toolBody = ToolResponseSchema.parse(await toolResponse.json());
 	assertEquals(toolResponse.status, 200);
 	assertEquals(toolResponse.headers.has("mcp-session-id"), false);
 	assertEquals(toolBody.result.structuredContent, {
@@ -158,7 +190,9 @@ Deno.test("hosted handler isolates concurrent request metadata", async () => {
 		handler(createMcpRequest(createToolCall(1, "model-a", "low"))),
 		handler(createMcpRequest(createToolCall(2, "model-b", "high"))),
 	]);
-	const bodies = await Promise.all(responses.map((response) => response.json()));
+	const bodies = await Promise.all(
+		responses.map(async (response) => ToolResponseSchema.parse(await response.json())),
+	);
 
 	assertEquals([
 		bodies[0].result.structuredContent.model,
@@ -168,6 +202,18 @@ Deno.test("hosted handler isolates concurrent request metadata", async () => {
 		bodies[0].result.structuredContent.reasoningLevel,
 		bodies[1].result.structuredContent.reasoningLevel,
 	], ["low", "high"]);
+});
+
+Deno.test("hosted handler preserves JSON-RPC batch dispatch", async () => {
+	const handler = createTestHandler();
+	const response = await handler(createMcpRequest([
+		createToolCall(1, "model-a", "low"),
+		createToolCall(2, "model-b", "high"),
+	]));
+	const bodies = BatchToolResponseSchema.parse(await response.json());
+
+	assertEquals(response.status, 200);
+	assertEquals(bodies.map((body) => body.result.structuredContent.model), ["model-a", "model-b"]);
 });
 
 Deno.test("hosted handler enforces request size and rate limits", async () => {
@@ -203,7 +249,7 @@ Deno.test("hosted handler enforces request size and rate limits", async () => {
 Deno.test("hosted handler times out work and propagates cancellation", async () => {
 	let observedCancellation = false;
 	const resolver: ModelContextResolver = {
-		resolve(_requestMetadata?: unknown, signal?: AbortSignal): Promise<never> {
+		resolve(_requestContext?: ModelContext, signal?: AbortSignal): Promise<never> {
 			return new Promise((_resolve, reject) => {
 				signal?.addEventListener("abort", () => {
 					observedCancellation = true;
@@ -228,7 +274,7 @@ Deno.test("hosted handler times out work and propagates cancellation", async () 
 Deno.test("hosted handler releases request work when the client disconnects", async () => {
 	let observedCancellation = false;
 	const resolver: ModelContextResolver = {
-		resolve(_requestMetadata?: unknown, signal?: AbortSignal): Promise<never> {
+		resolve(_requestContext?: ModelContext, signal?: AbortSignal): Promise<never> {
 			return new Promise((_resolve, reject) => {
 				signal?.addEventListener("abort", () => {
 					observedCancellation = true;
@@ -310,7 +356,7 @@ function createTestHandler(options: CreateTestHandlerOptions = {}) {
 }
 
 function createMcpRequest(
-	body: unknown,
+	body: JsonValue,
 	options: { token?: string; origin?: string; includeAuthorization?: boolean; signal?: AbortSignal } = {},
 ): Request {
 	return new Request(`https://mcp.example${MCP_PATH}`, {
@@ -338,7 +384,7 @@ function createMcpHeaders(
 	return headers;
 }
 
-function createToolCall(id: number, model: string, reasoningEffort?: string): unknown {
+function createToolCall(id: number, model: string, reasoningEffort?: string) {
 	return {
 		jsonrpc: "2.0",
 		id,
@@ -349,7 +395,7 @@ function createToolCall(id: number, model: string, reasoningEffort?: string): un
 			_meta: {
 				"x-codex-turn-metadata": {
 					model,
-					reasoning_effort: reasoningEffort,
+					...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }),
 					session_id: "must-not-be-retained",
 				},
 			},
@@ -357,9 +403,11 @@ function createToolCall(id: number, model: string, reasoningEffort?: string): un
 	};
 }
 
-async function responseSnapshot(response: Response): Promise<{ status: number; body: unknown }> {
+async function responseSnapshot(
+	response: Response,
+): Promise<{ status: number; body: z.infer<typeof StatusResponseSchema> }> {
 	return {
 		status: response.status,
-		body: await response.json(),
+		body: StatusResponseSchema.parse(await response.json()),
 	};
 }

@@ -36,6 +36,38 @@ const InitializeResponseSchema = z.object({
 	}),
 });
 
+type CodexTurnMetadata = {
+	model: string;
+	reasoning_effort?: string;
+};
+
+type InitializeRequest = {
+	jsonrpc: "2.0";
+	id: number;
+	method: "initialize";
+	params: {
+		protocolVersion: string;
+		capabilities: Record<string, never>;
+		clientInfo: {
+			name: string;
+			version: string;
+		};
+	};
+};
+
+type ToolCallRequest = {
+	jsonrpc: "2.0";
+	id: number;
+	method: "tools/call";
+	params: {
+		name: string;
+		arguments: Record<string, never>;
+		_meta: Record<string, CodexTurnMetadata>;
+	};
+};
+
+type McpRequest = InitializeRequest | ToolCallRequest;
+
 const config = SmokeConfigSchema.parse({
 	url: Deno.env.get("MCP_SMOKE_URL"),
 	authToken: Deno.env.get("MCP_AUTH_TOKEN"),
@@ -53,15 +85,20 @@ let nextRequestId = 1;
 await verifyHealth();
 
 for (let index = 0; index < config.iterations; index += 1) {
-	const initializeMeasurement = await measureRequest(createInitializeRequest(nextRequestId++));
-	InitializeResponseSchema.parse(initializeMeasurement.body);
+	const initializeMeasurement = await measureRequest(
+		createInitializeRequest(nextRequestId++),
+		InitializeResponseSchema,
+	);
 	initializeLatencies.push(initializeMeasurement.latencyMs);
 
-	const toolMeasurement = await measureRequest(createToolCall(nextRequestId++, {
-		model: `smoke-model-${index}`,
-		reasoning_effort: "high",
-	}));
-	const toolContext = ToolResponseSchema.parse(toolMeasurement.body).result.structuredContent;
+	const toolMeasurement = await measureRequest(
+		createToolCall(nextRequestId++, {
+			model: `smoke-model-${index}`,
+			reasoning_effort: "high",
+		}),
+		ToolResponseSchema,
+	);
+	const toolContext = toolMeasurement.body.result.structuredContent;
 	if (toolContext.status !== "known") {
 		throw new Error(`Expected known context during latency sampling, received ${toolContext.status}.`);
 	}
@@ -119,9 +156,9 @@ async function verifyHealth(): Promise<void> {
 	}
 }
 
-async function callTool(metadata: unknown): Promise<z.infer<typeof ModelContextSchema>> {
-	const response = await sendMcpRequest(createToolCall(nextRequestId++, metadata));
-	return ToolResponseSchema.parse(response).result.structuredContent;
+async function callTool(metadata?: CodexTurnMetadata): Promise<z.infer<typeof ModelContextSchema>> {
+	const response = await sendMcpRequest(createToolCall(nextRequestId++, metadata), ToolResponseSchema);
+	return response.result.structuredContent;
 }
 
 async function verifyConcurrentIsolation(): Promise<boolean> {
@@ -138,16 +175,22 @@ async function verifyConcurrentIsolation(): Promise<boolean> {
 	return contexts.every((context, index) => context.model === expectedModels[index]);
 }
 
-async function measureRequest(body: unknown): Promise<{ body: unknown; latencyMs: number }> {
+async function measureRequest<TOutput>(
+	body: McpRequest,
+	responseSchema: z.ZodType<TOutput>,
+): Promise<{ body: TOutput; latencyMs: number }> {
 	const startedAt = performance.now();
-	const responseBody = await sendMcpRequest(body);
+	const responseBody = await sendMcpRequest(body, responseSchema);
 	return {
 		body: responseBody,
 		latencyMs: performance.now() - startedAt,
 	};
 }
 
-async function sendMcpRequest(body: unknown): Promise<unknown> {
+async function sendMcpRequest<TOutput>(
+	body: McpRequest,
+	responseSchema: z.ZodType<TOutput>,
+): Promise<TOutput> {
 	const response = await fetch(config.url, {
 		method: "POST",
 		headers: {
@@ -164,10 +207,10 @@ async function sendMcpRequest(body: unknown): Promise<unknown> {
 	if (response.status !== 200) {
 		throw new Error(`Hosted MCP request failed with HTTP ${response.status}.`);
 	}
-	return await response.json();
+	return responseSchema.parse(await response.json());
 }
 
-function createInitializeRequest(id: number): unknown {
+function createInitializeRequest(id: number): InitializeRequest {
 	return {
 		jsonrpc: "2.0",
 		id,
@@ -183,7 +226,7 @@ function createInitializeRequest(id: number): unknown {
 	};
 }
 
-function createToolCall(id: number, metadata: unknown): unknown {
+function createToolCall(id: number, metadata?: CodexTurnMetadata): ToolCallRequest {
 	return {
 		jsonrpc: "2.0",
 		id,

@@ -1,8 +1,14 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import { z } from "zod";
+
+const WranglerConfigSchema = z.object({
+	main: z.string(),
+	workers_dev: z.boolean(),
+}).passthrough();
 
 Deno.test("deployment manifests use only the process and serverless entrypoints without embedded secrets", async () => {
 	const denoConfig = await Deno.readTextFile("deno.jsonc");
-	const wranglerConfig = JSON.parse(await Deno.readTextFile("wrangler.jsonc"));
+	const wranglerConfig = WranglerConfigSchema.parse(JSON.parse(await Deno.readTextFile("wrangler.jsonc")));
 	const dockerfile = await Deno.readTextFile("Dockerfile");
 	const systemdService = await Deno.readTextFile("deploy/systemd/ai-disclosure-mcp.service");
 	const caddyConfig = await Deno.readTextFile("deploy/caddy/Caddyfile");

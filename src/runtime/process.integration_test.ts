@@ -1,7 +1,33 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import { z } from "zod";
+
+import { ModelContextSchema } from "../context.ts";
+import type { JsonObject, JsonValue } from "../json.ts";
 
 const AUTH_TOKEN = "integration-token-with-at-least-32-characters";
 const ALLOWED_ORIGIN = "https://allowed.example";
+const ToolResponseSchema = z.object({
+	result: z.object({
+		structuredContent: ModelContextSchema,
+	}),
+});
+const HostedSmokeReportSchema = z.object({
+	samples: z.number(),
+	initializeMs: z.object({
+		p50: z.number(),
+		p95: z.number(),
+	}),
+	toolCallMs: z.object({
+		p50: z.number(),
+		p95: z.number(),
+	}),
+	scenarios: z.object({
+		known: z.literal("known"),
+		unknown: z.literal("unknown"),
+		unavailable: z.literal("unavailable"),
+		concurrentIsolation: z.boolean(),
+	}),
+});
 
 Deno.test("self-hosted Deno entry point serves MCP and shuts down gracefully", async () => {
 	await withHostedServer({
@@ -25,7 +51,9 @@ Deno.test("self-hosted Deno entry point serves MCP and shuts down gracefully", a
 			fetchMcp(port, createToolCall(3)),
 			fetchMcp(port, createToolCall(4, "malformed-metadata")),
 		]);
-		const bodies = await Promise.all(responses.map((response) => response.json()));
+		const bodies = await Promise.all(
+			responses.map(async (response) => ToolResponseSchema.parse(await response.json())),
+		);
 
 		assertEquals(responses.map((response) => response.status), [200, 200, 200, 200]);
 		assertEquals(bodies.map((body) => body.result.structuredContent.status), [
@@ -145,7 +173,7 @@ Deno.test("hosted smoke runner verifies protocol scenarios and reports latency p
 		const stderr = new TextDecoder().decode(output.stderr);
 		assertEquals(output.code, 0, stderr);
 
-		const report = JSON.parse(new TextDecoder().decode(output.stdout));
+		const report = HostedSmokeReportSchema.parse(JSON.parse(new TextDecoder().decode(output.stdout)));
 		assertEquals(report.scenarios, {
 			known: "known",
 			unknown: "unknown",
@@ -183,6 +211,7 @@ async function withHostedServer(
 	}).spawn();
 
 	let processOutput: Deno.CommandOutput;
+	let shutdownError: Error | null = null;
 	try {
 		await waitForHealth(port);
 		await run(port);
@@ -191,12 +220,15 @@ async function withHostedServer(
 			child.kill("SIGTERM");
 		} catch (error) {
 			if (!(error instanceof TypeError)) {
-				throw error;
+				shutdownError = error instanceof Error ? error : new Error("Hosted Deno server shutdown failed.");
 			}
 		}
 		processOutput = await child.output();
 	}
 
+	if (shutdownError !== null) {
+		throw shutdownError;
+	}
 	const stderr = new TextDecoder().decode(processOutput.stderr);
 	assertEquals(processOutput.code, 0, stderr);
 	return {
@@ -205,7 +237,11 @@ async function withHostedServer(
 	};
 }
 
-function createToolCall(id: number, metadata?: unknown): unknown {
+function createToolCall(id: number, metadata?: JsonValue) {
+	const requestMetadata: JsonObject = {};
+	if (metadata !== undefined) {
+		requestMetadata["x-codex-turn-metadata"] = metadata;
+	}
 	return {
 		jsonrpc: "2.0",
 		id,
@@ -213,14 +249,14 @@ function createToolCall(id: number, metadata?: unknown): unknown {
 		params: {
 			name: "get_coding_agent_model_context",
 			arguments: {},
-			_meta: metadata === undefined ? {} : { "x-codex-turn-metadata": metadata },
+			_meta: requestMetadata,
 		},
 	};
 }
 
 function fetchMcp(
 	port: number,
-	body: unknown,
+	body: JsonValue,
 	options: { token?: string; origin?: string; includeAuthorization?: boolean } = {},
 ): Promise<Response> {
 	return fetch(`http://127.0.0.1:${port}/mcp`, {

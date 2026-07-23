@@ -1,13 +1,17 @@
 import { assertEquals } from "@std/assert";
+import { z } from "zod";
 
 const FORBIDDEN_PROCESS_DEPENDENCIES = [
 	"node:process",
 	"StdioServerTransport",
 	"server/stdio",
 ] as const;
+const WranglerConfigSchema = z.object({
+	main: z.string(),
+}).passthrough();
 
 Deno.test("Cloudflare bundle excludes process-only dependencies without nodejs_compat", async () => {
-	const wranglerConfig = JSON.parse(await Deno.readTextFile("wrangler.jsonc"));
+	const wranglerConfig = WranglerConfigSchema.parse(JSON.parse(await Deno.readTextFile("wrangler.jsonc")));
 	assertEquals(wranglerConfig.main, "serverless.ts");
 	assertEquals(JSON.stringify(wranglerConfig).includes("nodejs_compat"), false);
 

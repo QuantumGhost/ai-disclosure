@@ -1,14 +1,17 @@
+import type { RequestMeta } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 export type ModelContextStatus = "known" | "unknown" | "unavailable";
 
-export type ModelContext = {
-	status: ModelContextStatus;
-	model: string | null;
-	reasoningLevel: string | null;
-	source: string;
-	reason?: string;
-};
+export const ModelContextSchema = z.object({
+	status: z.enum(["known", "unknown", "unavailable"]),
+	model: z.string().nullable(),
+	reasoningLevel: z.string().nullable(),
+	source: z.string(),
+	reason: z.string().optional(),
+});
+
+export type ModelContext = z.infer<typeof ModelContextSchema>;
 
 export type ModelContextProviderOptions = {
 	contextFile?: string;
@@ -16,7 +19,7 @@ export type ModelContextProviderOptions = {
 };
 
 export type ModelContextResolver = {
-	resolve(requestMetadata?: unknown, signal?: AbortSignal): Promise<ModelContext>;
+	resolve(requestContext?: ModelContext, signal?: AbortSignal): Promise<ModelContext>;
 };
 
 const CODEX_CONTEXT_ENV_NAME = "CODEX_MODEL_CONTEXT";
@@ -35,11 +38,18 @@ const CodexContextSchema = z.object({
 	reasoningLevel: z.string().trim().min(1).optional(),
 	reasoning_effort: z.string().trim().min(1).optional(),
 	reasoningEffort: z.string().trim().min(1).optional(),
-}).passthrough();
+}).passthrough().transform((context) => ({
+	model: context.model,
+	model_name: context.model_name,
+	modelName: context.modelName,
+	reasoning_level: context.reasoning_level,
+	reasoningLevel: context.reasoningLevel,
+	reasoning_effort: context.reasoning_effort,
+	reasoningEffort: context.reasoningEffort,
+}));
 
 type CodexContextInput = z.infer<typeof CodexContextSchema>;
 
-const RequestMetadataSchema = z.record(z.unknown());
 const CodexTurnMetadataSchema = z.object({
 	model: z.string().trim().min(1).optional(),
 	reasoning_effort: z.string().trim().min(1).optional(),
@@ -47,52 +57,16 @@ const CodexTurnMetadataSchema = z.object({
 	model,
 	reasoning_effort,
 }));
+const RequestMetadataSchema = z.object({
+	[CODEX_TURN_METADATA_KEY]: CodexTurnMetadataSchema.optional(),
+}).passthrough().transform((metadata) => metadata[CODEX_TURN_METADATA_KEY]);
 
 export function parseCodexContext(input: unknown, source: string): ModelContext {
 	const parsedContext = CodexContextSchema.safeParse(input);
 	if (!parsedContext.success) {
-		return {
-			status: "unavailable",
-			model: null,
-			reasoningLevel: null,
-			source,
-			reason: "Codex context was not a recognized JSON object.",
-		};
+		return unrecognizedCodexContext(source);
 	}
-
-	const model = firstPresentString(
-		parsedContext.data.model,
-		parsedContext.data.model_name,
-		parsedContext.data.modelName,
-	);
-
-	if (model === null) {
-		return {
-			status: "unavailable",
-			model: null,
-			reasoningLevel: null,
-			source,
-			reason: "Codex context did not include a recognized model field.",
-		};
-	}
-
-	const reasoningLevel = readReasoningLevel(parsedContext.data);
-	if (reasoningLevel === null) {
-		return {
-			status: "unknown",
-			model,
-			reasoningLevel: null,
-			source,
-			reason: "Codex context did not include a reasoning level.",
-		};
-	}
-
-	return {
-		status: "known",
-		model,
-		reasoningLevel,
-		source,
-	};
+	return modelContextFromCodexInput(parsedContext.data, source);
 }
 
 export async function getCodingAgentModelContext(
@@ -131,30 +105,26 @@ export async function getCodingAgentModelContext(
 	};
 }
 
-export function parseCodexTurnMetadata(requestMetadata: unknown): ModelContext | null {
+export function parseCodexTurnMetadata(requestMetadata: RequestMeta | undefined): ModelContext | null {
+	if (requestMetadata === undefined) {
+		return null;
+	}
 	const parsedRequestMetadata = RequestMetadataSchema.safeParse(requestMetadata);
-	if (!parsedRequestMetadata.success || !Object.hasOwn(parsedRequestMetadata.data, CODEX_TURN_METADATA_KEY)) {
+	if (!parsedRequestMetadata.success) {
+		return unrecognizedCodexContext(CODEX_TURN_METADATA_SOURCE);
+	}
+	if (parsedRequestMetadata.data === undefined) {
 		return null;
 	}
 
-	const parsedTurnMetadata = CodexTurnMetadataSchema.safeParse(
-		parsedRequestMetadata.data[CODEX_TURN_METADATA_KEY],
-	);
-	if (!parsedTurnMetadata.success) {
-		return parseCodexContext(
-			parsedRequestMetadata.data[CODEX_TURN_METADATA_KEY],
-			CODEX_TURN_METADATA_SOURCE,
-		);
-	}
-
-	return parseCodexContext(parsedTurnMetadata.data, CODEX_TURN_METADATA_SOURCE);
+	return parseCodexContext(parsedRequestMetadata.data, CODEX_TURN_METADATA_SOURCE);
 }
 
 export function createHostedModelContextResolver(): ModelContextResolver {
 	return {
-		resolve(requestMetadata?: unknown): Promise<ModelContext> {
+		resolve(requestContext?: ModelContext): Promise<ModelContext> {
 			return Promise.resolve(
-				parseCodexTurnMetadata(requestMetadata) ?? {
+				requestContext ?? {
 					status: "unavailable",
 					model: null,
 					reasoningLevel: null,
@@ -170,9 +140,8 @@ export function createLocalModelContextResolver(
 	options: ModelContextProviderOptions = {},
 ): ModelContextResolver {
 	return {
-		async resolve(requestMetadata?: unknown): Promise<ModelContext> {
-			const requestContext = parseCodexTurnMetadata(requestMetadata);
-			if (requestContext !== null) {
+		async resolve(requestContext?: ModelContext): Promise<ModelContext> {
+			if (requestContext !== undefined) {
 				return requestContext;
 			}
 
@@ -188,7 +157,11 @@ async function readContextFile(contextFile: string): Promise<ModelContext> {
 
 function parseCodexContextJson(contextText: string, source: string): ModelContext {
 	try {
-		return parseCodexContext(JSON.parse(contextText), source);
+		const parsedContext = CodexContextSchema.safeParse(JSON.parse(contextText));
+		if (!parsedContext.success) {
+			return unrecognizedCodexContext(source);
+		}
+		return modelContextFromCodexInput(parsedContext.data, source);
 	} catch (error) {
 		if (error instanceof SyntaxError) {
 			return {
@@ -202,6 +175,52 @@ function parseCodexContextJson(contextText: string, source: string): ModelContex
 
 		throw error;
 	}
+}
+
+function modelContextFromCodexInput(contextInput: CodexContextInput, source: string): ModelContext {
+	const model = firstPresentString(
+		contextInput.model,
+		contextInput.model_name,
+		contextInput.modelName,
+	);
+
+	if (model === null) {
+		return {
+			status: "unavailable",
+			model: null,
+			reasoningLevel: null,
+			source,
+			reason: "Codex context did not include a recognized model field.",
+		};
+	}
+
+	const reasoningLevel = readReasoningLevel(contextInput);
+	if (reasoningLevel === null) {
+		return {
+			status: "unknown",
+			model,
+			reasoningLevel: null,
+			source,
+			reason: "Codex context did not include a reasoning level.",
+		};
+	}
+
+	return {
+		status: "known",
+		model,
+		reasoningLevel,
+		source,
+	};
+}
+
+function unrecognizedCodexContext(source: string): ModelContext {
+	return {
+		status: "unavailable",
+		model: null,
+		reasoningLevel: null,
+		source,
+		reason: "Codex context was not a recognized JSON object.",
+	};
 }
 
 function readReasoningLevel(contextInput: CodexContextInput): string | null {

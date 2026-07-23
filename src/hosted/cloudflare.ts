@@ -9,8 +9,17 @@ export type CloudflareWorkerOptions = {
 	telemetry?: TelemetrySink;
 };
 
+export type CloudflareExecutionContext = {
+	waitUntil(promise: Promise<void>): void;
+	passThroughOnException(): void;
+};
+
 export type CloudflareWorker = {
-	fetch(request: Request, environment: CloudflareHostedEnvironment, executionContext: unknown): Promise<Response>;
+	fetch(
+		request: Request,
+		environment: CloudflareHostedEnvironment,
+		executionContext: CloudflareExecutionContext,
+	): Promise<Response>;
 };
 
 export function parseCloudflareHostedRuntimeConfig(
@@ -26,7 +35,7 @@ export function createCloudflareWorker(options: CloudflareWorkerOptions = {}): C
 		fetch(
 			request: Request,
 			environment: CloudflareHostedEnvironment,
-			_executionContext: unknown,
+			_executionContext: CloudflareExecutionContext,
 		): Promise<Response> {
 			requestHandler ??= createHostedRequestHandler({
 				config: parseCloudflareHostedRuntimeConfig(environment),

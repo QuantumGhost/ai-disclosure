@@ -1,7 +1,8 @@
 import { assertEquals } from "@std/assert";
-import { Client } from "npm:@modelcontextprotocol/sdk@^1.20.0/client/index.js";
-import { StdioClientTransport } from "npm:@modelcontextprotocol/sdk@^1.20.0/client/stdio.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
+import { ModelContextSchema } from "../context.ts";
 import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "../server.ts";
 
 const CLIENT_INFO = {
@@ -30,7 +31,7 @@ Deno.test("stdio MCP server serves tool and resource through the root entry poin
 			MODEL_CONTEXT_RESOURCE_URI,
 		]);
 		const resourceResponse = await client.readResource({ uri: MODEL_CONTEXT_RESOURCE_URI });
-		assertEquals(JSON.parse(resourceResponse.contents[0].text ?? "null"), {
+		assertEquals(ModelContextSchema.parse(JSON.parse(resourceResponse.contents[0].text ?? "null")), {
 			status: "known",
 			model: "gpt-5-codex",
 			reasoningLevel: "high",

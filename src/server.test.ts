@@ -1,6 +1,6 @@
 import { assertEquals } from "@std/assert";
-import { Client } from "npm:@modelcontextprotocol/sdk@^1.20.0/client/index.js";
-import { InMemoryTransport } from "npm:@modelcontextprotocol/sdk@^1.20.0/inMemory.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import {
 	buildModelContextToolResponse,
@@ -13,6 +13,7 @@ import {
 	createHostedModelContextResolver,
 	createLocalModelContextResolver,
 	type ModelContext,
+	ModelContextSchema,
 } from "./context.ts";
 
 Deno.test("buildModelContextToolResponse preserves audit fields", () => {
@@ -100,7 +101,7 @@ Deno.test("local MCP application retains the model-context resource", async () =
 		]);
 
 		const response = await client.readResource({ uri: MODEL_CONTEXT_RESOURCE_URI });
-		assertEquals(JSON.parse(response.contents[0].text ?? "null"), {
+		assertEquals(ModelContextSchema.parse(JSON.parse(response.contents[0].text ?? "null")), {
 			status: "known",
 			model: "local-model",
 			reasoningLevel: "medium",
