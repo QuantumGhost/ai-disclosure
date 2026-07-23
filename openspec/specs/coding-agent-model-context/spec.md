@@ -2,74 +2,109 @@
 
 ## Purpose
 
-Define a local MCP capability that exposes the active Codex model and reasoning context without
-inferring disclosure data that is absent from the runtime environment.
+Define local and hosted MCP capabilities that expose explicit Codex model and reasoning context
+without inferring disclosure data that is absent from authorized request or runtime sources.
 
 ## Requirements
 
 ### Requirement: Query active coding agent model context
 
-The system SHALL provide an MCP query capability that returns the active Codex coding agent model
-context visible to the MCP server process.
+The system SHALL provide an MCP tool that returns the active Codex coding agent model context
+explicitly supplied with the current tool request or visible to an authorized local fallback
+provider.
 
-#### Scenario: Context contains model and reasoning level
+#### Scenario: Tool request contains model and reasoning effort
 
-- **WHEN** the MCP client queries the model context and the Codex hook/context contains both model
-  and reasoning level
-- **THEN** the system returns the model name, reasoning level, context source, and a known
+- **WHEN** the MCP client calls the model-context tool and Codex turn metadata contains both model
+  and reasoning effort
+- **THEN** the system returns the model name, reasoning level, request metadata source, and a known
   availability status
 
-#### Scenario: Context contains model without reasoning level
+#### Scenario: Tool request contains model without reasoning effort
 
-- **WHEN** the MCP client queries the model context and the Codex hook/context contains a model but
-  no reasoning level
-- **THEN** the system returns the model name, an unknown reasoning level status, the context source,
-  and a reason explaining that reasoning level was not provided
+- **WHEN** the MCP client calls the model-context tool and Codex turn metadata contains a model but
+  no reasoning effort
+- **THEN** the system returns the model name, an unknown reasoning level status, the request
+  metadata source, and a reason explaining that reasoning effort was not provided
+
+#### Scenario: Local request uses an explicit fallback provider
+
+- **WHEN** a local stdio request contains no supported request metadata and an authorized local
+  provider contains model context
+- **THEN** the system returns the normalized local context and identifies its explicit source
 
 ### Requirement: Avoid inferred model disclosure data
 
 The system MUST NOT infer model name or reasoning level from defaults, model families, repository
-files, or prior disclosure text when explicit runtime context is unavailable.
+files, prior disclosure text, hosting environment values, or unrelated fields when explicit request
+or authorized local runtime context is unavailable.
 
-#### Scenario: Runtime context is unavailable
+#### Scenario: Explicit context is unavailable
 
-- **WHEN** the MCP client queries the model context and no supported Codex hook/context data is
-  available
+- **WHEN** the MCP client queries model context and no supported request metadata or authorized
+  local context data is available
 - **THEN** the system returns an unavailable status with no fabricated model name or reasoning level
 
-#### Scenario: Runtime context has unrecognized fields
+#### Scenario: Request metadata has unrecognized fields
 
-- **WHEN** the MCP client queries the model context and the available context payload does not
-  include recognized model fields
-- **THEN** the system returns an unknown or unavailable status and includes the inspected context
-  source without guessing missing values
+- **WHEN** the Codex turn metadata object does not include a recognized model field
+- **THEN** the system returns an unavailable status, identifies the request metadata source, and
+  does not guess from other metadata fields
+
+#### Scenario: Hosted process environment resembles model context
+
+- **WHEN** a hosted request has no supported turn metadata but the server process environment
+  contains model-like values
+- **THEN** the system ignores those values and returns an unavailable result
 
 ### Requirement: Support Codex-oriented context inputs
 
-The system SHALL support Codex-oriented hook/context inputs as the first-version source for model
-and reasoning data.
+The system SHALL support Codex MCP request metadata as the first context source and SHALL preserve
+configured files and environment variables as local stdio fallback sources.
+
+#### Scenario: Context is provided through MCP request metadata
+
+- **WHEN** a `tools/call` request contains an object at `_meta["x-codex-turn-metadata"]` with a
+  recognized model field
+- **THEN** the system reads `model` and optional `reasoning_effort`, normalizes them, and ignores
+  unrelated fields
+
+#### Scenario: Request metadata and local fallback are both present
+
+- **WHEN** a local tool request contains supported request metadata and a local file or environment
+  provider is also available
+- **THEN** the system uses the request metadata for that tool call
 
 #### Scenario: Context is provided through a configured JSON file
 
-- **WHEN** the server is configured with a path to a Codex context JSON file
+- **WHEN** the local stdio server is configured with a path to a Codex context JSON file and request
+  metadata is unavailable
 - **THEN** the system reads that file, parses supported model fields, and exposes the normalized
   result through MCP
 
 #### Scenario: Context is provided through environment variables
 
-- **WHEN** the server process has supported Codex model context environment variables
+- **WHEN** the local stdio server has supported Codex model context environment variables and no
+  higher-precedence source is available
 - **THEN** the system reads those variables and exposes the normalized result through MCP
 
 ### Requirement: Use Deno runtime and validation boundaries
 
-The system SHALL run under Deno, use purpose-built validation libraries when validation is needed,
-and otherwise limit helper code to Deno built-in APIs or Deno standard library.
+The system SHALL run local and hosted MCP entry points under Deno, use purpose-built validation
+libraries when validation is needed, and otherwise limit helper code to Deno built-in APIs or Deno
+standard library.
 
-#### Scenario: Server starts under Deno
+#### Scenario: Local server starts under Deno
 
-- **WHEN** the MCP server entry point is launched with Deno
-- **THEN** the system starts the MCP stdio server without requiring Node.js runtime, npm-based
-  application framework code, or a separate bundling step
+- **WHEN** the stdio entry point is launched with Deno
+- **THEN** the system starts the MCP stdio server without requiring Node.js runtime, an npm-based
+  application framework, or a separate bundling step
+
+#### Scenario: Hosted handler starts under Deno
+
+- **WHEN** the Streamable HTTP entry point is deployed to a compatible Web Standard runtime
+- **THEN** the system handles MCP requests without requiring Node.js-specific HTTP APIs or a
+  separate bundling step
 
 #### Scenario: Static input validation is needed
 
@@ -83,7 +118,48 @@ and otherwise limit helper code to Deno built-in APIs or Deno standard library.
 
 #### Scenario: Non-validation helper code is implemented
 
-- **WHEN** the implementation adds file reading, environment handling, CLI handling, or tests that
-  do not require validation libraries
+- **WHEN** the implementation adds file reading, environment handling, HTTP handling, CLI handling,
+  or tests that do not require validation libraries
 - **THEN** that helper code uses Deno built-in APIs or Deno standard library rather than additional
   third-party libraries
+
+### Requirement: Treat request metadata as sensitive untrusted input
+
+The system MUST validate Codex request metadata as untrusted input, project it to only the fields
+needed for model disclosure, and MUST NOT use it for authorization, billing, or other
+security-sensitive decisions.
+
+#### Scenario: Request contains additional Codex turn fields
+
+- **WHEN** the request metadata contains session, thread, sandbox, workspace, Git, or other
+  unrelated fields
+- **THEN** the context provider discards those fields and retains only the normalized model and
+  optional reasoning effort for the duration of the request
+
+#### Scenario: Client supplies a forged model value
+
+- **WHEN** a client supplies a syntactically valid but unverified model value
+- **THEN** the system may report it as client-supplied disclosure context but does not grant access
+  or alter security policy based on that value
+
+### Requirement: Hosted context is exposed through the tool surface
+
+The hosted server SHALL expose the model-context tool as its canonical context query and MUST NOT
+derive per-turn context from `resources/read` requests that lack Codex turn metadata.
+
+#### Scenario: Hosted client discovers tools
+
+- **WHEN** a hosted client sends `tools/list`
+- **THEN** the model-context tool is discoverable with the same output contract as the local tool
+
+#### Scenario: Hosted client requests the model-context resource
+
+- **WHEN** the hosted transport receives a resource query that cannot carry supported per-turn
+  metadata
+- **THEN** the hosted server does not advertise or use that resource as a source of the caller's
+  model context
+
+#### Scenario: Local client reads the model-context resource
+
+- **WHEN** a local stdio client reads the existing model-context resource
+- **THEN** the system continues to return context from authorized local fallback providers
