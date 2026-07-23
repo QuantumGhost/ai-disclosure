@@ -10,12 +10,74 @@ Use the OpenSpec workflow in `openspec/` to plan and manage changes.
 
 Write all documentation and code comments in English.
 
+## Platform portability and dependencies
+
+The repository targets both Deno and Cloudflare Workers. Prefer portable platform capabilities in the following
+order:
+
+1. Web Platform APIs available in every target runtime.
+2. Deno `@std` modules that work across the target runtimes without Deno-specific globals or permissions.
+3. Mature, focused third-party libraries that support every applicable target runtime.
+4. Repository-local implementations only when the preceding options do not meet the requirements.
+
+Keep unavoidable runtime-specific code in explicit adapters or tooling so it does not propagate into shared
+application logic or incompatible deployment bundles.
+
+Before building generic infrastructure or implementing externally defined standards, evaluate established Web
+Standards, `@std` modules, and mature third-party packages. This is especially important when correctness depends
+on protocol compliance, edge-case-heavy parsing, runtime interoperability, or broadly reusable tooling. Do not
+hand-roll such components merely to avoid a dependency; compare runtime compatibility, maintenance, security, API
+stability, and bundle or execution cost.
+
+Adding a framework requires explicit user approval. Treat a dependency as a framework when it owns the
+application's primary control flow rather than being called by repository code.
+
+## Visibility and module boundaries
+
+- Keep types, functions, classes, and constants module-local by default. Export a declaration only when another
+  file has a concrete need to import it.
+- Distinguish a module export from the package's public API. Deno unit tests live in separate modules, so
+  declarations may be exported for package-local testing without becoming public. Keep such exports in `_`-prefixed
+  modules when practical, and do not expose them through the package's public interface.
+- Treat each package directory as a visibility boundary. Prefix modules intended only for use within their owning
+  package with `_` (for example, `_parser.ts`). Code outside the package must not import or re-export these
+  modules. An integration test may import private modules only from the package it directly tests. This exception
+  does not make those modules part of the package's public interface.
+
 ## TypeScript type safety
+
+Use the type system to make invalid states unrepresentable. Parsing must refine the type: consume a less-structured
+input and return a more precise type that preserves the invariants established during parsing. A function that
+merely returns a boolean, throws, or otherwise leaves the caller with the original type performs validation rather
+than parsing.
 
 Keep external data at the repository boundary and convert it to a concrete internal structure before propagation.
 An external boundary includes HTTP and MCP input, decoded JSON, runtime bindings, environment or platform
 callbacks, third-party SDK values, and fixture-controlled text that is parsed at runtime.
 
+- Model mutually exclusive or state-dependent data with discriminated unions or separate types. Do not represent
+  invariants with unrelated booleans, sentinel values, or collections of optional properties that permit invalid
+  combinations.
+- Parse, normalize, and project external input once at the boundary. A boundary parser must return a concrete
+  internal type or a typed failure; it must not return the original broad value with evidence that callers must
+  remember or require downstream callers to repeat validation.
+- Give constrained domain values dedicated schemas, constructors, or types whose outputs preserve the established
+  invariants. Once constructed, internal code may rely on those invariants instead of repeatedly checking the
+  underlying representation.
+- Keep function signatures state-specific. Accept the narrowest valid input and return types that represent only
+  possible outcomes. Avoid `Partial<T>` and broad containers when they make invalid intermediate states
+  representable.
+- Represent closed sets of string-valued domain states with native TypeScript string enums. Make the enum the
+  single source of truth for wire values; do not duplicate the domain with string-literal unions or
+  `z.enum([...])`.
+- At external boundaries, parse strings with a schema derived from the enum, such as `z.nativeEnum(AuthMode)`.
+  Propagate, construct, compare, and switch on enum members such as `AuthMode.Jwt` in internal code instead of raw
+  string literals.
+- Do not repeat semantically meaningful literals. If multiple occurrences represent the same concept and are
+  expected to change together, give the value a single named definition and reuse it. Use an enum member for a
+  closed domain and a named constant for an individual value.
+- Do not extract literals merely because their text is identical. Incidental or independently meaningful values may
+  remain inline; the criterion is shared semantics, not textual duplication.
 - Do not use explicit `any` or the lowercase TypeScript `object` type. This restriction does not apply to
   `z.object(...)` or runtime checks such as `typeof value === "object"`.
 - Do not use `as Type`, angle-bracket assertions, or non-null assertions to override inferred types. Use runtime
