@@ -1,6 +1,13 @@
 import { assertEquals, assertObjectMatch } from "@std/assert";
 
-import { getCodingAgentModelContext, parseCodexContext } from "./context.ts";
+import {
+	CODEX_TURN_METADATA_SOURCE,
+	createHostedModelContextResolver,
+	createLocalModelContextResolver,
+	getCodingAgentModelContext,
+	parseCodexContext,
+	parseCodexTurnMetadata,
+} from "./context.ts";
 
 Deno.test("parseCodexContext returns known model context when model and reasoning level are present", () => {
 	const context = parseCodexContext({
@@ -43,86 +50,6 @@ Deno.test("parseCodexContext returns unavailable for unrecognized fields", () =>
 		source: "json-file:/tmp/codex-context.json",
 		reason: "Codex context did not include a recognized model field.",
 	});
-});
-
-Deno.test("getCodingAgentModelContext prefers JSON file context over environment context", async () => {
-	await Deno.mkdir("./tmp", { recursive: true });
-	const contextDir = await Deno.makeTempDir({
-		dir: "./tmp",
-		prefix: "context-test-",
-	});
-	try {
-		const contextFile = await Deno.makeTempFile({
-			dir: contextDir,
-			prefix: "codex-context-",
-			suffix: ".json",
-		});
-		await Deno.writeTextFile(
-			contextFile,
-			JSON.stringify({
-				model: "gpt-5-codex-from-file",
-				reasoningLevel: "medium",
-			}),
-		);
-
-		const context = await getCodingAgentModelContext({
-			contextFile,
-			env: {
-				CODEX_MODEL: "gpt-5-codex-from-env",
-				CODEX_REASONING_LEVEL: "low",
-			},
-		});
-
-		assertEquals(context, {
-			status: "known",
-			model: "gpt-5-codex-from-file",
-			reasoningLevel: "medium",
-			source: `json-file:${contextFile}`,
-		});
-	} finally {
-		await Deno.remove(contextDir, { recursive: true });
-	}
-});
-
-Deno.test("getCodingAgentModelContext reads configured JSON file path from environment", async () => {
-	await Deno.mkdir("./tmp", { recursive: true });
-	const contextDir = await Deno.makeTempDir({
-		dir: "./tmp",
-		prefix: "context-test-",
-	});
-	try {
-		const contextFile = await Deno.makeTempFile({
-			dir: contextDir,
-			prefix: "codex-context-",
-			suffix: ".json",
-		});
-		await Deno.writeTextFile(
-			contextFile,
-			JSON.stringify({
-				model_name: "gpt-5-codex-from-env-file",
-				reasoning_effort: "high",
-			}),
-		);
-
-		const context = await getCodingAgentModelContext({
-			env: {
-				CODEX_MODEL_CONTEXT_FILE: contextFile,
-				CODEX_MODEL_CONTEXT: JSON.stringify({
-					model: "gpt-5-codex-from-json-env",
-					reasoningLevel: "low",
-				}),
-			},
-		});
-
-		assertEquals(context, {
-			status: "known",
-			model: "gpt-5-codex-from-env-file",
-			reasoningLevel: "high",
-			source: `json-file:${contextFile}`,
-		});
-	} finally {
-		await Deno.remove(contextDir, { recursive: true });
-	}
 });
 
 Deno.test("getCodingAgentModelContext reads Codex environment variables", async () => {
@@ -170,5 +97,117 @@ Deno.test("getCodingAgentModelContext returns unavailable without context", asyn
 		reasoningLevel: null,
 		source: "none",
 		reason: "No supported Codex model context source was available.",
+	});
+});
+
+Deno.test("parseCodexTurnMetadata returns request-scoped known context", () => {
+	const context = parseCodexTurnMetadata({
+		"x-codex-turn-metadata": {
+			model: "gpt-5.6-sol",
+			reasoning_effort: "high",
+		},
+	});
+
+	assertEquals(context, {
+		status: "known",
+		model: "gpt-5.6-sol",
+		reasoningLevel: "high",
+		source: CODEX_TURN_METADATA_SOURCE,
+	});
+});
+
+Deno.test("parseCodexTurnMetadata returns unknown reasoning without guessing", () => {
+	const context = parseCodexTurnMetadata({
+		"x-codex-turn-metadata": {
+			model: "gpt-5.6-sol",
+		},
+	});
+
+	assertEquals(context, {
+		status: "unknown",
+		model: "gpt-5.6-sol",
+		reasoningLevel: null,
+		source: CODEX_TURN_METADATA_SOURCE,
+		reason: "Codex context did not include a reasoning level.",
+	});
+});
+
+Deno.test("parseCodexTurnMetadata distinguishes missing and malformed metadata", () => {
+	assertEquals(parseCodexTurnMetadata({}), null);
+	assertEquals(
+		parseCodexTurnMetadata({
+			"x-codex-turn-metadata": "invalid",
+		}),
+		{
+			status: "unavailable",
+			model: null,
+			reasoningLevel: null,
+			source: CODEX_TURN_METADATA_SOURCE,
+			reason: "Codex context was not a recognized JSON object.",
+		},
+	);
+});
+
+Deno.test("parseCodexTurnMetadata discards unrelated sensitive fields", () => {
+	const context = parseCodexTurnMetadata({
+		"x-codex-turn-metadata": {
+			model: "client-supplied-model",
+			reasoning_effort: "medium",
+			session_id: "session-secret",
+			thread_id: "thread-secret",
+			workspace: "/private/workspace",
+			git_remote: "ssh://private/repository",
+		},
+	});
+
+	assertEquals(context, {
+		status: "known",
+		model: "client-supplied-model",
+		reasoningLevel: "medium",
+		source: CODEX_TURN_METADATA_SOURCE,
+	});
+	assertEquals(JSON.stringify(context).includes("secret"), false);
+	assertEquals(JSON.stringify(context).includes("workspace"), false);
+});
+
+Deno.test("hosted resolver never reads process-style fallback values", async () => {
+	const resolver = createHostedModelContextResolver();
+
+	assertEquals(await resolver.resolve(undefined), {
+		status: "unavailable",
+		model: null,
+		reasoningLevel: null,
+		source: "none",
+		reason: "No supported Codex request metadata was available.",
+	});
+});
+
+Deno.test("local resolver prefers request metadata before environment fallback", async () => {
+	const resolver = createLocalModelContextResolver({
+		env: {
+			CODEX_MODEL: "fallback-model",
+			CODEX_REASONING_LEVEL: "low",
+		},
+	});
+
+	assertEquals(
+		await resolver.resolve({
+			"x-codex-turn-metadata": {
+				model: "request-model",
+				reasoning_effort: "high",
+			},
+		}),
+		{
+			status: "known",
+			model: "request-model",
+			reasoningLevel: "high",
+			source: CODEX_TURN_METADATA_SOURCE,
+		},
+	);
+	assertEquals(await resolver.resolve(undefined), {
+		status: "known",
+		model: "fallback-model",
+		reasoningLevel: "low",
+		source: "env:CODEX_MODEL",
 	});
 });

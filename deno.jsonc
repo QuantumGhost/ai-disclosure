@@ -1,11 +1,27 @@
 {
 	"tasks": {
-		"check": "deno check main.ts",
-		"test": "deno test --allow-env --allow-read --allow-write=./tmp --allow-run=deno main_test.ts src/",
-		"coverage:unit": "deno coverage --threshold=90 coverage/unit/",
-		"coverage:integration": "deno coverage coverage/integration/",
+		"check": "deno check main.ts hosted.ts cloudflare/worker.ts scripts/hosted_smoke.ts scripts/codex_hosted_smoke.ts",
+		"test": "deno task test:unit && deno task test:integration",
+		"test:unit": "deno test --coverage=coverage/unit --clean --coverage-raw-data-only hosted.unit_test.ts src/context.test.ts src/server.test.ts src/hosted/",
+		"test:integration": "deno test --coverage=coverage/integration --clean --coverage-raw-data-only --allow-env --allow-read --allow-write=./tmp --allow-run=deno --allow-net=127.0.0.1 main_test.ts hosted_test.ts deployment_test.ts src/context.integration_test.ts",
+		"coverage:prepare": "deno cache --frozen --no-remote main.ts hosted.ts cloudflare/worker.ts scripts/codex_hosted_smoke.ts",
+		"coverage:unit": "deno task coverage:prepare && deno coverage --threshold=90 coverage/unit/",
+		"coverage:integration": "deno task coverage:prepare && deno coverage --threshold=80 coverage/integration/",
 		"fmt": "deno fmt",
-		"mcp": "deno run --allow-env --allow-read main.ts"
+		"mcp": "deno run --allow-env --allow-read main.ts",
+		"mcp:http": "deno run --allow-env --allow-net hosted.ts",
+		"smoke:hosted": "deno run --allow-env --allow-net scripts/hosted_smoke.ts",
+		"smoke:codex": "deno run --allow-env --allow-net --allow-run=codex --allow-read=temp/codex scripts/codex_hosted_smoke.ts",
+		"deploy:deno": "deno deploy --json --non-interactive --org quantumghost --app ai-disclosure-mcp --prod --config deno.jsonc .",
+		"deploy:cloudflare": "deno run --node-modules-dir=auto -A npm:wrangler@^4.33.2 deploy --config wrangler.jsonc"
+	},
+	"deploy": {
+		"org": "quantumghost",
+		"runtime": {
+			"entrypoint": "hosted.ts"
+		},
+		"exclude": [".git/", ".local/", "coverage/", "temp/"],
+		"app": "ai-disclosure-mcp"
 	},
 	"coverage": {
 		"thresholds": {
@@ -17,14 +33,15 @@
 	"imports": {
 		"@modelcontextprotocol/sdk/server/mcp.js": "npm:@modelcontextprotocol/sdk@^1.20.0/server/mcp.js",
 		"@modelcontextprotocol/sdk/server/stdio.js": "npm:@modelcontextprotocol/sdk@^1.20.0/server/stdio.js",
+		"@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js": "npm:@modelcontextprotocol/sdk@^1.20.0/server/webStandardStreamableHttp.js",
 		"@std/assert": "jsr:@std/assert@^1.0.14",
 		"@std/assert/": "jsr:@std/assert@^1.0.14/",
 		"zod": "npm:zod@^3.25.76"
 	},
 	"fmt": {
-		"exclude": ["temp/"],
+		"exclude": ["temp/", "openspec/"],
 		"useTabs": true,
-		"lineWidth": 100,
+		"lineWidth": 115,
 		"semiColons": true,
 		"singleQuote": false
 	},

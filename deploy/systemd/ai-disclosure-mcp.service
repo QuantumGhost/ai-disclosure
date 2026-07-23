@@ -1,0 +1,23 @@
+[Unit]
+Description=AI Disclosure hosted MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ai-disclosure-mcp
+Group=ai-disclosure-mcp
+WorkingDirectory=/opt/ai-disclosure-mcp
+EnvironmentFile=/etc/ai-disclosure-mcp/environment
+ExecStart=/usr/bin/deno run --allow-env --allow-net hosted.ts
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=15s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,365 @@
+import { assertEquals } from "@std/assert";
+
+import type { ModelContextResolver } from "../context.ts";
+import { MODEL_CONTEXT_TOOL_NAME } from "../server.ts";
+import { FixedWindowRateLimiter, type HostedTelemetryEvent } from "./capabilities.ts";
+import { parseHostedRuntimeConfig } from "./config.ts";
+import { createHostedRequestHandler, HEALTH_PATH, MCP_PATH, READINESS_PATH } from "./handler.ts";
+
+const AUTH_TOKEN = "test-token-with-at-least-32-characters";
+const PROTOCOL_VERSION = "2025-06-18";
+
+Deno.test("hosted handler exposes health checks and rejects stateless session methods", async () => {
+	const handler = createTestHandler();
+
+	assertEquals(await responseSnapshot(await handler(new Request(`https://mcp.example${HEALTH_PATH}`))), {
+		status: 200,
+		body: { status: "ok" },
+	});
+	assertEquals(await responseSnapshot(await handler(new Request(`https://mcp.example${READINESS_PATH}`))), {
+		status: 200,
+		body: { status: "ready" },
+	});
+	assertEquals((await handler(new Request("https://mcp.example/missing"))).status, 404);
+
+	for (const method of ["GET", "DELETE"]) {
+		const response = await handler(new Request(`https://mcp.example${MCP_PATH}`, { method }));
+		assertEquals(response.status, 405);
+		assertEquals(response.headers.get("allow"), "POST");
+		assertEquals(response.headers.has("mcp-session-id"), false);
+	}
+});
+
+Deno.test("hosted handler rejects malformed HTTP request metadata", async () => {
+	const handler = createTestHandler({ allowedOrigins: "https://allowed.example" });
+
+	assertEquals(
+		(await handler(createMcpRequest(createToolCall(1, "model-a", "high"), {
+			origin: "not-an-origin",
+		}))).status,
+		403,
+	);
+	assertEquals(
+		(await handler(
+			new Request(`https://mcp.example${MCP_PATH}`, {
+				method: "POST",
+				headers: {
+					...Object.fromEntries(createMcpHeaders()),
+					"content-length": "invalid",
+				},
+				body: "{}",
+			}),
+		)).status,
+		400,
+	);
+	assertEquals(
+		(await handler(
+			new Request(`https://mcp.example${MCP_PATH}`, {
+				method: "POST",
+				headers: createMcpHeaders(),
+			}),
+		)).status,
+		400,
+	);
+});
+
+Deno.test("hosted handler sanitizes unexpected application errors", async () => {
+	const handler = createHostedRequestHandler({
+		config: parseHostedRuntimeConfig({ authToken: AUTH_TOKEN }),
+		rateLimiter: {
+			check(): Promise<never> {
+				return Promise.reject(new Error("sensitive rate limiter failure"));
+			},
+		},
+	});
+
+	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high")));
+	assertEquals(response.status, 500);
+	assertEquals((await response.json()).error.message, "Internal server error.");
+});
+
+Deno.test("hosted handler authenticates and validates Origin before MCP dispatch", async () => {
+	const handler = createTestHandler({ allowedOrigins: "https://allowed.example" });
+	const toolCall = createMcpRequest(createToolCall(1, "model-a", "high"), {
+		includeAuthorization: false,
+	});
+
+	assertEquals((await handler(toolCall)).status, 401);
+	assertEquals(
+		(await handler(createMcpRequest(
+			createToolCall(2, "model-a", "high"),
+			{ token: "invalid-token-with-at-least-32-characters" },
+		))).status,
+		401,
+	);
+	const forbiddenResponse = await handler(createMcpRequest(
+		createToolCall(3, "model-a", "high"),
+		{ origin: "https://forbidden.example" },
+	));
+	assertEquals(forbiddenResponse.status, 403);
+	assertEquals(forbiddenResponse.headers.get("access-control-allow-origin"), null);
+
+	const allowedResponse = await handler(createMcpRequest(
+		createToolCall(4, "model-a", "high"),
+		{ origin: "https://allowed.example" },
+	));
+	assertEquals(allowedResponse.status, 200);
+	assertEquals(allowedResponse.headers.get("access-control-allow-origin"), "https://allowed.example");
+});
+
+Deno.test("hosted handler processes the stateless MCP lifecycle with direct JSON responses", async () => {
+	const handler = createTestHandler();
+	const initializeResponse = await handler(createMcpRequest({
+		jsonrpc: "2.0",
+		id: 1,
+		method: "initialize",
+		params: {
+			protocolVersion: PROTOCOL_VERSION,
+			capabilities: {},
+			clientInfo: { name: "hosted-handler-test", version: "0.1.0" },
+		},
+	}));
+	assertEquals(initializeResponse.status, 200);
+	assertEquals(initializeResponse.headers.get("content-type"), "application/json");
+	assertEquals(initializeResponse.headers.has("mcp-session-id"), false);
+
+	const initializedResponse = await handler(createMcpRequest({
+		jsonrpc: "2.0",
+		method: "notifications/initialized",
+		params: {},
+	}));
+	assertEquals(initializedResponse.status, 202);
+
+	const toolsResponse = await handler(createMcpRequest({
+		jsonrpc: "2.0",
+		id: 2,
+		method: "tools/list",
+		params: {},
+	}));
+	const toolsBody = await toolsResponse.json();
+	assertEquals(toolsResponse.status, 200);
+	assertEquals(toolsBody.result.tools.map((tool: { name: string }) => tool.name), [MODEL_CONTEXT_TOOL_NAME]);
+
+	const toolResponse = await handler(createMcpRequest(createToolCall(3, "gpt-5.6-sol", "high")));
+	const toolBody = await toolResponse.json();
+	assertEquals(toolResponse.status, 200);
+	assertEquals(toolResponse.headers.has("mcp-session-id"), false);
+	assertEquals(toolBody.result.structuredContent, {
+		status: "known",
+		model: "gpt-5.6-sol",
+		reasoningLevel: "high",
+		source: "request:x-codex-turn-metadata",
+	});
+});
+
+Deno.test("hosted handler isolates concurrent request metadata", async () => {
+	const handler = createTestHandler();
+	const responses = await Promise.all([
+		handler(createMcpRequest(createToolCall(1, "model-a", "low"))),
+		handler(createMcpRequest(createToolCall(2, "model-b", "high"))),
+	]);
+	const bodies = await Promise.all(responses.map((response) => response.json()));
+
+	assertEquals([
+		bodies[0].result.structuredContent.model,
+		bodies[1].result.structuredContent.model,
+	], ["model-a", "model-b"]);
+	assertEquals([
+		bodies[0].result.structuredContent.reasoningLevel,
+		bodies[1].result.structuredContent.reasoningLevel,
+	], ["low", "high"]);
+});
+
+Deno.test("hosted handler enforces request size and rate limits", async () => {
+	const sizeHandler = createHostedRequestHandler({
+		config: parseHostedRuntimeConfig({
+			authToken: AUTH_TOKEN,
+			maxRequestBytes: "1024",
+		}),
+	});
+
+	const oversizedResponse = await sizeHandler(createMcpRequest({
+		jsonrpc: "2.0",
+		id: 1,
+		method: "unsupported/large",
+		params: { data: "x".repeat(2_000) },
+	}));
+	assertEquals(oversizedResponse.status, 413);
+
+	const rateHandler = createHostedRequestHandler({
+		config: parseHostedRuntimeConfig({
+			authToken: AUTH_TOKEN,
+			rateLimitRequests: "1",
+		}),
+		rateLimiter: new FixedWindowRateLimiter({ requests: 1, windowMs: 60_000 }),
+	});
+	const acceptedResponse = await rateHandler(createMcpRequest(createToolCall(2, "model-a", "low")));
+	assertEquals(acceptedResponse.status, 200);
+	const limitedResponse = await rateHandler(createMcpRequest(createToolCall(3, "model-b", "high")));
+	assertEquals(limitedResponse.status, 429);
+	assertEquals(limitedResponse.headers.get("retry-after"), "60");
+});
+
+Deno.test("hosted handler times out work and propagates cancellation", async () => {
+	let observedCancellation = false;
+	const resolver: ModelContextResolver = {
+		resolve(_requestMetadata?: unknown, signal?: AbortSignal): Promise<never> {
+			return new Promise((_resolve, reject) => {
+				signal?.addEventListener("abort", () => {
+					observedCancellation = true;
+					reject(signal.reason);
+				}, { once: true });
+			});
+		},
+	};
+	const handler = createHostedRequestHandler({
+		config: parseHostedRuntimeConfig({
+			authToken: AUTH_TOKEN,
+			requestTimeoutMs: "100",
+		}),
+		resolver,
+	});
+
+	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high")));
+	assertEquals(response.status, 504);
+	assertEquals(observedCancellation, true);
+});
+
+Deno.test("hosted handler releases request work when the client disconnects", async () => {
+	let observedCancellation = false;
+	const resolver: ModelContextResolver = {
+		resolve(_requestMetadata?: unknown, signal?: AbortSignal): Promise<never> {
+			return new Promise((_resolve, reject) => {
+				signal?.addEventListener("abort", () => {
+					observedCancellation = true;
+					reject(signal.reason);
+				}, { once: true });
+			});
+		},
+	};
+	const handler = createHostedRequestHandler({
+		config: parseHostedRuntimeConfig({ authToken: AUTH_TOKEN }),
+		resolver,
+	});
+	const abortController = new AbortController();
+	const responsePromise = handler(createMcpRequest(
+		createToolCall(1, "model-a", "high"),
+		{ signal: abortController.signal },
+	));
+	setTimeout(() => abortController.abort(), 10);
+
+	const response = await responsePromise;
+	assertEquals(response.status, 499);
+	assertEquals(observedCancellation, true);
+});
+
+Deno.test("hosted handler sanitizes invalid requests and operational telemetry", async () => {
+	const events: HostedTelemetryEvent[] = [];
+	const handler = createTestHandler({
+		telemetry: {
+			record(event): void {
+				events.push(event);
+			},
+		},
+	});
+
+	const malformedResponse = await handler(
+		new Request(`https://mcp.example${MCP_PATH}`, {
+			method: "POST",
+			headers: createMcpHeaders(),
+			body: "{not-json",
+		}),
+	);
+	assertEquals(malformedResponse.status, 400);
+
+	const unsupportedResponse = await handler(createMcpRequest({
+		jsonrpc: "2.0",
+		id: 2,
+		method: "unsupported/method",
+		params: {},
+	}));
+	assertEquals(unsupportedResponse.status, 200);
+
+	await handler(createMcpRequest(createToolCall(3, "raw-model-must-not-be-logged", "high")));
+	const serializedEvents = JSON.stringify(events);
+	assertEquals(serializedEvents.includes("raw-model-must-not-be-logged"), false);
+	assertEquals(serializedEvents.includes("x-codex-turn-metadata"), false);
+	assertEquals(serializedEvents.includes("must-not-be-retained"), false);
+	assertEquals(events.some((event) => event.availability === "known"), true);
+	for (const event of events) {
+		assertEquals(
+			Object.keys(event).every((key) => ["method", "outcome", "latencyMs", "availability"].includes(key)),
+			true,
+		);
+	}
+});
+
+type CreateTestHandlerOptions = {
+	allowedOrigins?: string;
+	telemetry?: { record(event: HostedTelemetryEvent): void | Promise<void> };
+};
+
+function createTestHandler(options: CreateTestHandlerOptions = {}) {
+	return createHostedRequestHandler({
+		config: parseHostedRuntimeConfig({
+			authToken: AUTH_TOKEN,
+			allowedOrigins: options.allowedOrigins,
+		}),
+		telemetry: options.telemetry,
+	});
+}
+
+function createMcpRequest(
+	body: unknown,
+	options: { token?: string; origin?: string; includeAuthorization?: boolean; signal?: AbortSignal } = {},
+): Request {
+	return new Request(`https://mcp.example${MCP_PATH}`, {
+		method: "POST",
+		headers: createMcpHeaders(options),
+		body: JSON.stringify(body),
+		signal: options.signal,
+	});
+}
+
+function createMcpHeaders(
+	options: { token?: string; origin?: string; includeAuthorization?: boolean } = {},
+): Headers {
+	const headers = new Headers({
+		accept: "application/json, text/event-stream",
+		"content-type": "application/json",
+		"mcp-protocol-version": PROTOCOL_VERSION,
+	});
+	if (options.includeAuthorization !== false) {
+		headers.set("authorization", `Bearer ${options.token ?? AUTH_TOKEN}`);
+	}
+	if (options.origin !== undefined) {
+		headers.set("origin", options.origin);
+	}
+	return headers;
+}
+
+function createToolCall(id: number, model: string, reasoningEffort?: string): unknown {
+	return {
+		jsonrpc: "2.0",
+		id,
+		method: "tools/call",
+		params: {
+			name: MODEL_CONTEXT_TOOL_NAME,
+			arguments: {},
+			_meta: {
+				"x-codex-turn-metadata": {
+					model,
+					reasoning_effort: reasoningEffort,
+					session_id: "must-not-be-retained",
+				},
+			},
+		},
+	};
+}
+
+async function responseSnapshot(response: Response): Promise<{ status: number; body: unknown }> {
+	return {
+		status: response.status,
+		body: await response.json(),
+	};
+}

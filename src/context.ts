@@ -15,10 +15,17 @@ export type ModelContextProviderOptions = {
 	env?: Record<string, string | undefined>;
 };
 
+export type ModelContextResolver = {
+	resolve(requestMetadata?: unknown, signal?: AbortSignal): Promise<ModelContext>;
+};
+
 const CODEX_CONTEXT_ENV_NAME = "CODEX_MODEL_CONTEXT";
 const CODEX_MODEL_CONTEXT_FILE_ENV_NAME = "CODEX_MODEL_CONTEXT_FILE";
 const CODEX_MODEL_ENV_NAME = "CODEX_MODEL";
 const CODEX_REASONING_LEVEL_ENV_NAME = "CODEX_REASONING_LEVEL";
+const CODEX_TURN_METADATA_KEY = "x-codex-turn-metadata";
+
+export const CODEX_TURN_METADATA_SOURCE = `request:${CODEX_TURN_METADATA_KEY}`;
 
 const CodexContextSchema = z.object({
 	model: z.string().trim().min(1).optional(),
@@ -31,6 +38,15 @@ const CodexContextSchema = z.object({
 }).passthrough();
 
 type CodexContextInput = z.infer<typeof CodexContextSchema>;
+
+const RequestMetadataSchema = z.record(z.unknown());
+const CodexTurnMetadataSchema = z.object({
+	model: z.string().trim().min(1).optional(),
+	reasoning_effort: z.string().trim().min(1).optional(),
+}).passthrough().transform(({ model, reasoning_effort }) => ({
+	model,
+	reasoning_effort,
+}));
 
 export function parseCodexContext(input: unknown, source: string): ModelContext {
 	const parsedContext = CodexContextSchema.safeParse(input);
@@ -112,6 +128,56 @@ export async function getCodingAgentModelContext(
 		reasoningLevel: null,
 		source: "none",
 		reason: "No supported Codex model context source was available.",
+	};
+}
+
+export function parseCodexTurnMetadata(requestMetadata: unknown): ModelContext | null {
+	const parsedRequestMetadata = RequestMetadataSchema.safeParse(requestMetadata);
+	if (!parsedRequestMetadata.success || !Object.hasOwn(parsedRequestMetadata.data, CODEX_TURN_METADATA_KEY)) {
+		return null;
+	}
+
+	const parsedTurnMetadata = CodexTurnMetadataSchema.safeParse(
+		parsedRequestMetadata.data[CODEX_TURN_METADATA_KEY],
+	);
+	if (!parsedTurnMetadata.success) {
+		return parseCodexContext(
+			parsedRequestMetadata.data[CODEX_TURN_METADATA_KEY],
+			CODEX_TURN_METADATA_SOURCE,
+		);
+	}
+
+	return parseCodexContext(parsedTurnMetadata.data, CODEX_TURN_METADATA_SOURCE);
+}
+
+export function createHostedModelContextResolver(): ModelContextResolver {
+	return {
+		resolve(requestMetadata?: unknown): Promise<ModelContext> {
+			return Promise.resolve(
+				parseCodexTurnMetadata(requestMetadata) ?? {
+					status: "unavailable",
+					model: null,
+					reasoningLevel: null,
+					source: "none",
+					reason: "No supported Codex request metadata was available.",
+				},
+			);
+		},
+	};
+}
+
+export function createLocalModelContextResolver(
+	options: ModelContextProviderOptions = {},
+): ModelContextResolver {
+	return {
+		async resolve(requestMetadata?: unknown): Promise<ModelContext> {
+			const requestContext = parseCodexTurnMetadata(requestMetadata);
+			if (requestContext !== null) {
+				return requestContext;
+			}
+
+			return await getCodingAgentModelContext(options);
+		},
 	};
 }
 

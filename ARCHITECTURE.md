@@ -1,36 +1,212 @@
 # Architecture
 
-AI Disclosure combines a policy skill with a small MCP server. The skill defines when and how an AI
-contribution should be disclosed. The server supplies the current Codex model context so the skill
-can name the model accurately without relying on hard-coded values.
+AI Disclosure combines a policy skill with a small model-context MCP server. The skill defines when and how an AI
+contribution should be disclosed. The server reports explicit Codex model context so the skill can name a model
+without relying on hard-coded defaults or inference.
+
+The MCP application supports two long-term transports:
+
+- local stdio for offline and local-only context providers; and
+- stateless Streamable HTTP for Deno Deploy, Cloudflare Workers, and self-hosted Deno.
+
+## System boundaries
 
 ```mermaid
 flowchart LR
-	R[Codex runtime context] --> C[Context provider]
-	C --> M[Normalized ModelContext]
-	M --> S[MCP tool and resource]
-	S --> K[ai-disclosure skill]
-	K --> D[Commit, PR, or issue disclosure]
+	C[Codex MCP client] -->|tools/call metadata| A[Transport adapter]
+	F[Authorized local file or environment] -->|stdio fallback only| R[ModelContext resolver]
+	A --> S[Shared MCP application]
+	S --> R
+	R --> N[Normalized ModelContext]
+	N --> S
+	S -->|tool response| C
+	S -->|local resource response| C
+	K[ai-disclosure skill] -->|queries context| C
 ```
 
-## Components
+The skill and server have separate responsibilities. The server reports explicit context; the skill decides whether
+and how that context appears in disclosure text.
 
-- `SKILL.md` contains the disclosure workflow and fallback behavior.
-- `src/context.ts` reads and validates model context from a JSON file or environment variables. It
-  normalizes the result as known, unknown, or unavailable and never guesses missing values.
-- `src/server.ts` publishes that normalized context through the `get_coding_agent_model_context`
-  tool and `context://coding-agent/model` resource.
-- `main.ts` starts the Deno MCP server over standard input and output.
+## Transport-neutral application boundary
 
-## Runtime flow
+`src/context.ts` owns validation, normalization, and source precedence. It exposes a request-oriented
+`ModelContextResolver` and returns `known`, `unknown`, or `unavailable` without guessing missing fields.
 
-The context provider checks an explicit file argument first, followed by `CODEX_MODEL_CONTEXT_FILE`,
-`CODEX_MODEL_CONTEXT`, and finally `CODEX_MODEL` with an optional `CODEX_REASONING_LEVEL`. The first
-available source is validated and converted into a `ModelContext` that includes its status and
-source.
+`src/server.ts` owns MCP tool registration and response construction. It depends on a resolver and does not import
+stdio, HTTP, platform bindings, or process lifecycle APIs. Resource registration is configurable because the local
+resource has a different context contract from hosted tool calls.
 
-The MCP tool and resource expose the same result. The skill queries the tool when a disclosure needs
-a model name. If no model is available, the skill uses model-free wording instead of inferring one.
+Concrete transport modules compose this shared application:
 
-The skill and server remain separate: the server reports context, while the skill decides how to
-write disclosure text.
+- `src/stdio.ts` creates the shared server with the local resolver and resource enabled, then connects
+  `StdioServerTransport`.
+- `src/hosted/handler.ts` creates the shared server with the hosted resolver and resource disabled, then connects a
+  fresh `WebStandardStreamableHTTPServerTransport` for each POST.
+
+This boundary keeps tool names, normalization, structured output, and model-free fallbacks identical without
+coupling application behavior to transport lifecycle.
+
+## Context resolution
+
+Codex supplies hosted context on `tools/call` at `params._meta["x-codex-turn-metadata"]`. The parser immediately
+projects the object to `model` and optional `reasoning_effort`.
+
+Hosted resolution is:
+
+1. Codex request metadata; then
+2. unavailable.
+
+Hosted deployments never interpret their process environment as the caller's model context. Those environment
+values describe the service, not the Codex turn.
+
+Local stdio resolution is:
+
+1. Codex request metadata when present;
+2. an explicitly injected context file;
+3. `CODEX_MODEL_CONTEXT_FILE`;
+4. `CODEX_MODEL_CONTEXT`; and
+5. `CODEX_MODEL` with optional `CODEX_REASONING_LEVEL`.
+
+The local `context://coding-agent/model` resource remains available because local fallback providers do not require
+per-turn request metadata. Hosted mode does not advertise that resource: current resource reads do not carry the
+Codex turn metadata needed to attribute context to the caller.
+
+## Stateless hosted request lifecycle
+
+```mermaid
+sequenceDiagram
+	participant Client as MCP client
+	participant Boundary as Hosted HTTP boundary
+	participant App as Shared MCP application
+	participant Resolver as Hosted resolver
+
+	Client->>Boundary: POST /mcp + Bearer token
+	Boundary->>Boundary: Validate origin and authentication
+	Boundary->>Boundary: Enforce size, rate, and timeout bounds
+	Boundary->>Boundary: Parse JSON and create request-scoped transport
+	Boundary->>App: Dispatch MCP request
+	App->>Resolver: Resolve tools/call metadata
+	Resolver-->>App: Normalized ModelContext
+	App-->>Boundary: Direct JSON-RPC response
+	Boundary-->>Client: JSON without MCP-Session-Id
+	Boundary->>Boundary: Close server and transport state
+```
+
+GET and DELETE on `/mcp` return 405. The server does not create a session ID, a standalone SSE stream,
+sticky-routing requirement, or cross-request protocol state. Initialize, initialized notifications, tool discovery,
+and tool calls may reach different serverless instances.
+
+The handler releases server and transport resources after every request. Client cancellation and the configured
+deadline abort in-flight work. Self-hosted Deno also handles `SIGINT` and `SIGTERM` by aborting the listener and
+awaiting its graceful completion.
+
+## Security boundary
+
+Security controls run before MCP dispatch in this order:
+
+1. normalize and validate `Origin` when one is present;
+2. validate the bearer token using constant-time digest comparison;
+3. reject a declared or streamed body beyond the configured byte limit;
+4. apply the rate limiter to the authenticated token digest;
+5. parse JSON and dispatch MCP under the configured timeout.
+
+The default empty origin allowlist accepts non-browser clients that omit `Origin` and rejects all requests that
+include it. Authentication controls access to the service but does not authenticate the model value inside request
+metadata.
+
+The default fixed-window rate limiter is a platform-neutral in-memory implementation. Its state is limited to one
+process or Worker instance, which is sufficient as a bounded default but not a global distributed quota. A
+platform-backed implementation can be injected through `RateLimiter` without changing application or adapter code.
+
+TLS belongs to the deployment boundary. Deno Deploy and Cloudflare Workers provide managed HTTPS. Self-hosted
+deployments bind the native Deno listener behind Caddy, which terminates TLS and proxies to loopback. The health
+and readiness routes bypass MCP authentication but expose only fixed status objects and never enter MCP dispatch.
+
+## Metadata trust and privacy
+
+The Codex turn metadata object is client-supplied, Codex-specific input rather than an MCP-standard identity
+assertion. It may contain session, thread, sandbox, workspace, Git, or other unrelated fields. A syntactically
+valid model value can be forged.
+
+The server therefore uses model metadata only to prepare disclosure context. It must not influence authorization,
+billing, rate-limit policy, entitlement, or any other security-sensitive decision. Only `model` and optional
+`reasoning_effort` survive validation, and only for the duration of the request.
+
+Application telemetry contains only:
+
+- a bounded MCP method category;
+- a normalized outcome;
+- request latency; and
+- normalized model-context availability when a tool call resolved context.
+
+It excludes request bodies, authorization values, raw model names, full metadata, session and thread identifiers,
+workspace paths, Git remotes, and commit hashes. Infrastructure access logs, traces, analytics, and error reporting
+must apply the same exclusions and the shortest practical retention. The supplied Caddy deployment discards access
+logs so reverse-proxy defaults do not widen the data boundary.
+
+## Hosted configuration boundary
+
+`src/hosted/config.ts` is the only source of application-level hosted defaults and validation. It defines bearer
+authentication, allowed origins, request size, request timeout, rate-limit window, and sanitized telemetry policy.
+
+Platform adapters only project native bindings into that schema:
+
+- `src/hosted/deno.ts` reads named environment variables for Deno Deploy and self-hosted Deno.
+- `cloudflare/worker.ts` reads Cloudflare Worker bindings.
+- `src/hosted/bindings.ts` enforces the shared string-binding contract before parsing.
+
+Listener host and port, service restarts, container health checks, reverse proxy, TLS, and graceful shutdown are
+deployment configuration, not `HostedRuntimeConfig`. This prevents a platform manifest from silently redefining
+authentication or MCP behavior.
+
+## Runtime adapters and packaging
+
+`hosted.ts` is the native `Deno.serve` entry point for both Deno Deploy and self-hosted Deno. It uses managed
+listener configuration when `DENO_DEPLOYMENT_ID` is present and explicit `MCP_HOST`/`PORT` listener configuration
+otherwise.
+
+`cloudflare/worker.ts` is a native module Worker with an exported `fetch(request, env, ctx)` handler. It uses Web
+Standard Request and Response interfaces and does not depend on Node.js HTTP APIs.
+
+The supported self-hosted artifacts are:
+
+- `Dockerfile`, which caches the shared Deno entry point, runs as an unprivileged user, and checks `/readyz`;
+- `deploy/systemd/ai-disclosure-mcp.service`, which loads secrets from a protected environment file, restarts on
+  failure, and uses SIGTERM shutdown; and
+- `deploy/caddy/Caddyfile`, which terminates HTTPS, proxies to loopback, and discards access logs.
+
+All three modes run the same hosted handler. Platform-specific files own only packaging, routing, secrets,
+compatibility settings, and lifecycle integration.
+
+## Operational endpoints
+
+- `POST /mcp` is the only MCP endpoint.
+- `GET /healthz` confirms that the process or Worker handler is alive.
+- `GET /readyz` confirms that startup configuration was accepted and the request handler is ready.
+
+Readiness has no external dependency probe because the application has no database, session store, or downstream
+service. Authentication configuration is parsed before a Deno handler starts and on the first Cloudflare request
+that creates the cached handler.
+
+## Verification architecture
+
+Shared unit and integration suites cover context parsing, transport-neutral server behavior, HTTP security, request
+isolation, Deno and Cloudflare binding equivalence, stdio regressions, listener lifecycle, and deployment
+manifests.
+
+`scripts/hosted_smoke.ts` exercises a running endpoint at the protocol boundary. It verifies status semantics,
+concurrent isolation, absent session headers, and cold-start, initialize, and tool-call latency thresholds.
+
+`scripts/codex_hosted_smoke.ts` launches a real Codex CLI client with an isolated `temp/codex` home, ephemeral
+configuration, ignored user rules, and a read-only sandbox. A local proxy rewrites only test requests to produce
+known, unknown, and unavailable metadata scenarios. The runner never reads or writes the developer's normal Codex
+home.
+
+Deployment definitions are regression-tested so Deno Deploy selects `hosted.ts`, Cloudflare bundles the native
+Worker through Wrangler, and Docker/systemd/Caddy all invoke the shared hosted path without embedded secrets.
+
+## Rollback
+
+Hosted mode stores no model context, session, or user data. A client can remove the Streamable HTTP server and
+register `main.ts` as a local stdio MCP server without schema conversion, data export, or migration. Hosted
+infrastructure can then be disabled independently after clients have moved back to stdio.

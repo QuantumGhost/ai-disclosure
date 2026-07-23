@@ -12,5 +12,5 @@
 *.pyc
 *.swp
 coverage/
-
+temp/
 # End of https://www.toptal.com/developers/gitignore/api/deno

@@ -1,7 +1,19 @@
 import { assertEquals } from "@std/assert";
+import { Client } from "npm:@modelcontextprotocol/sdk@^1.20.0/client/index.js";
+import { InMemoryTransport } from "npm:@modelcontextprotocol/sdk@^1.20.0/inMemory.js";
 
-import { buildModelContextToolResponse } from "./server.ts";
-import type { ModelContext } from "./context.ts";
+import {
+	buildModelContextToolResponse,
+	createModelContextServer,
+	MODEL_CONTEXT_RESOURCE_URI,
+	MODEL_CONTEXT_TOOL_NAME,
+} from "./server.ts";
+import {
+	CODEX_TURN_METADATA_SOURCE,
+	createHostedModelContextResolver,
+	createLocalModelContextResolver,
+	type ModelContext,
+} from "./context.ts";
 
 Deno.test("buildModelContextToolResponse preserves audit fields", () => {
 	const modelContext: ModelContext = {
@@ -22,3 +34,107 @@ Deno.test("buildModelContextToolResponse preserves audit fields", () => {
 		structuredContent: modelContext,
 	});
 });
+
+Deno.test("shared MCP application resolves request metadata through the tool contract", async () => {
+	const server = createModelContextServer({
+		resolver: createHostedModelContextResolver(),
+		includeResource: false,
+	});
+	const client = await connectClient(server);
+
+	try {
+		const tools = await client.listTools();
+		assertEquals(tools.tools.map((tool: { name: string }) => tool.name), [MODEL_CONTEXT_TOOL_NAME]);
+
+		const response = await client.callTool({
+			name: MODEL_CONTEXT_TOOL_NAME,
+			arguments: {},
+			_meta: {
+				"x-codex-turn-metadata": {
+					model: "gpt-5.6-sol",
+					reasoning_effort: "high",
+				},
+			},
+		});
+
+		assertEquals(response.structuredContent, {
+			status: "known",
+			model: "gpt-5.6-sol",
+			reasoningLevel: "high",
+			source: CODEX_TURN_METADATA_SOURCE,
+		});
+	} finally {
+		await client.close();
+		await server.close();
+	}
+});
+
+Deno.test("local MCP application retains the model-context resource", async () => {
+	const server = createModelContextServer({
+		resolver: createLocalModelContextResolver({
+			env: {
+				CODEX_MODEL: "local-model",
+				CODEX_REASONING_LEVEL: "medium",
+			},
+		}),
+		includeResource: true,
+	});
+	const client = await connectClient(server);
+
+	try {
+		assertEquals(client.getServerCapabilities()?.resources !== undefined, true);
+		const toolResponse = await client.callTool({
+			name: MODEL_CONTEXT_TOOL_NAME,
+			arguments: {},
+		});
+		assertEquals(toolResponse.structuredContent, {
+			status: "known",
+			model: "local-model",
+			reasoningLevel: "medium",
+			source: "env:CODEX_MODEL",
+		});
+
+		const resources = await client.listResources();
+		assertEquals(resources.resources.map((resource: { uri: string }) => resource.uri), [
+			MODEL_CONTEXT_RESOURCE_URI,
+		]);
+
+		const response = await client.readResource({ uri: MODEL_CONTEXT_RESOURCE_URI });
+		assertEquals(JSON.parse(response.contents[0].text ?? "null"), {
+			status: "known",
+			model: "local-model",
+			reasoningLevel: "medium",
+			source: "env:CODEX_MODEL",
+		});
+	} finally {
+		await client.close();
+		await server.close();
+	}
+});
+
+Deno.test("hosted MCP application does not advertise local resources", async () => {
+	const server = createModelContextServer({
+		resolver: createHostedModelContextResolver(),
+		includeResource: false,
+	});
+	const client = await connectClient(server);
+
+	try {
+		assertEquals(client.getServerCapabilities()?.resources, undefined);
+	} finally {
+		await client.close();
+		await server.close();
+	}
+});
+
+async function connectClient(server: ReturnType<typeof createModelContextServer>): Promise<Client> {
+	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+	const client = new Client({
+		name: "ai-disclosure-test-client",
+		version: "0.1.0",
+	});
+
+	await server.connect(serverTransport);
+	await client.connect(clientTransport);
+	return client;
+}

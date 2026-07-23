@@ -1,0 +1,64 @@
+name: Deploy hosted MCP
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Hosted target to deploy
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - deno-deploy
+          - cloudflare-workers
+          - self-hosted
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.2
+      - run: deno task check
+      - run: deno task test
+
+  deno-deploy:
+    if: inputs.target == 'all' || inputs.target == 'deno-deploy'
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.2
+      - run: deno task deploy:deno
+        env:
+          DENO_DEPLOY_TOKEN: ${{ secrets.DENO_DEPLOY_TOKEN }}
+
+  cloudflare-workers:
+    if: inputs.target == 'all' || inputs.target == 'cloudflare-workers'
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.2
+      - run: deno task deploy:cloudflare
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+  self-hosted:
+    if: inputs.target == 'all' || inputs.target == 'self-hosted'
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag ai-disclosure-mcp:test .

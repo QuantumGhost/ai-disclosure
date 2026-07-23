@@ -21,8 +21,8 @@ persistent connection or server-side session.
   Streamable HTTP share the same tool contract and normalization logic.
 - Keep local stdio, including its file and environment providers, as a long-term supported transport
   and preserve model-free fallback behavior when explicit context is absent.
-- Make hosted Streamable HTTP the default MCP transport installed by the Codex Plugin while
-  documenting local stdio as a supported alternative.
+- Keep local stdio as a supported alternative without changing Codex Plugin distribution in this
+  change.
 - Treat the model-context tool as the canonical hosted query surface because current Codex
   `resources/read` requests do not carry turn metadata.
 - Minimize hosted metadata exposure by extracting only the model and reasoning fields and by not
@@ -51,10 +51,9 @@ persistent connection or server-side session.
   Web Standard request handler.
 - Adds platform-specific deployment manifests that map native secret and environment bindings into
   one shared hosted runtime configuration schema.
-- Establishes a transport-adapter boundary and makes Streamable HTTP the Codex Plugin default while
-  retaining local stdio as a first-class supported deployment target.
+- Establishes a transport-adapter boundary while retaining local stdio as a first-class supported
+  deployment target.
 - Introduces a hosted endpoint and its authentication, origin validation, rate limiting, logging,
   and deployment configuration.
-- Invalidates the local-only premise in the active `add-codex-plugin-distribution` change. That
-  change must be revised or superseded before implementation so plugin distribution does not
-  continue to require a bundled Deno stdio server as the only model-context path.
+- Does not change Codex Plugin, marketplace, installation, upgrade, or removal behavior; those
+  concerns remain scoped to `add-codex-plugin-distribution`.

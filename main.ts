@@ -1,3 +1,3 @@
-import { startModelContextServer } from "./src/server.ts";
+import { startModelContextServer } from "./src/stdio.ts";
 
 await startModelContextServer();

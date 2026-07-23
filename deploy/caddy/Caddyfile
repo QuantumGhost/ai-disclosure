@@ -1,0 +1,7 @@
+{$AI_DISCLOSURE_MCP_DOMAIN} {
+	reverse_proxy 127.0.0.1:8000
+
+	log {
+		output discard
+	}
+}

@@ -15,9 +15,8 @@ The hosted trust boundary is different from stdio. The Codex metadata object can
 thread, sandbox, workspace, and Git information in addition to the two fields this project needs. It
 is also client-supplied data and is not cryptographic proof of the model identity.
 
-The active `add-codex-plugin-distribution` change was designed before this Codex behavior was
-available and assumes a bundled local server is required. Its distribution decisions must not be
-implemented unchanged alongside this design.
+Codex Plugin and marketplace distribution are separate concerns. This change adds and verifies the
+hosted service but does not alter plugin installation, upgrade, removal, or default MCP declarations.
 
 ## Goals / Non-Goals
 
@@ -36,7 +35,6 @@ implemented unchanged alongside this design.
   privacy-preserving deployment target.
 - Keep MCP registration, context normalization, and tool behavior independent of the selected
   transport.
-- Make hosted Streamable HTTP the default transport configured by the Codex Plugin.
 - Avoid server sessions, standalone SSE streams, sticky routing, and in-memory cross-request state.
 - Define explicit authentication, origin validation, metadata minimization, and safe observability
   boundaries.
@@ -49,8 +47,8 @@ implemented unchanged alongside this design.
 - Add sampling, elicitation, subscriptions, server-initiated notifications, resumable streams, or
   long-running MCP tasks.
 - Persist conversation, session, workspace, or model-context data.
-- Select the production hosting vendor, public hostname, or final authentication provider in the
-  protocol implementation.
+- Select a permanent public hostname or promote a test deployment to production.
+- Change Codex Plugin or marketplace distribution.
 - Deprecate or remove the local stdio transport.
 
 ## Decisions
@@ -94,6 +92,11 @@ implemented unchanged alongside this design.
    resource remains available.
 
 3. Support Deno Deploy, Cloudflare Workers, and self-hosted Deno through native runtime adapters.
+
+   Deno Deploy is the canonical hosted runtime. Cloudflare Workers and self-hosted Deno remain
+   supported release targets with the same application contract. The repository will contain
+   deployment configuration and smoke-test commands for all three modes, but this change does not
+   promote a test URL to a permanent production hostname.
 
    The implementation will expose one shared Web Standard request handler whose core contract is
    equivalent to `Request -> Promise<Response>`. MCP parsing, authentication policy, context
@@ -174,11 +177,12 @@ implemented unchanged alongside this design.
 
 6. Put HTTP security controls before MCP request handling.
 
-   The deployment adapter will authenticate requests before passing them to the MCP transport,
-   validate `Origin` when present, enforce HTTPS at the deployment boundary, apply request-size and
-   execution-time limits, and support rate limiting. Authentication may be implemented by the
-   hosting platform, an OAuth-aware gateway, or a bearer-token middleware; the MCP tool remains
-   independent of the selected provider.
+   The shared handler will require an `Authorization: Bearer` token configured through a runtime
+   secret before passing requests to the MCP transport. It will validate `Origin` when present,
+   enforce HTTPS at the deployment boundary, reject bodies larger than 64 KiB, apply a five-second
+   execution timeout, and enforce a default limit of 60 requests per identity per minute through a
+   platform-neutral rate-limiter capability. An empty origin allowlist rejects every request that
+   carries an `Origin` header while continuing to support non-browser MCP clients.
 
    Health checks may use a separate path, but all MCP traffic will use one canonical endpoint.
 
@@ -189,20 +193,11 @@ implemented unchanged alongside this design.
    behavior, concurrent request isolation, metadata normalization, sanitized logging, and auth and
    origin rejection. Existing stdio tests will continue to verify file and environment fallback.
 
-8. Use hosted Streamable HTTP as the plugin default and support local stdio long term.
+8. Keep local stdio support independent from hosted deployment.
 
-   The Codex Plugin's default MCP declaration will reference the hosted Streamable HTTP endpoint
-   once its URL and auth flow are stable. This removes Deno and local process startup from the
-   default plugin installation path.
-
-   Local stdio is not a transitional fallback and will remain a supported deployment target for
-   users who require local-only metadata handling, offline operation, custom development servers, or
-   environments where hosted access is unavailable. Documentation and validation will cover both
-   modes, while the plugin will provide an explicit supported way to select or configure the local
-   adapter instead of relying on undocumented manual edits.
-
-   The active local-only plugin change must therefore be revised, superseded, or archived before
-   both changes are applied.
+   Local stdio is not a transitional fallback and remains supported for users who require local-only
+   metadata handling, offline operation, or custom development servers. Hosted documentation will
+   include rollback to stdio, but Codex Plugin distribution remains outside this change.
 
 ## Risks / Trade-offs
 
@@ -235,9 +230,6 @@ implemented unchanged alongside this design.
   identical protocol conformance fixtures and release checks.
 - [A future MCP feature may need server sessions or streaming] -> Add stateful transport only when a
   concrete feature requires it; do not pre-build session infrastructure.
-- [Two active OpenSpec changes describe conflicting distribution paths] -> Resolve the older
-  local-only change before implementation, validate that the canonical plugin declaration defaults
-  to hosted HTTP, and test the documented local stdio selection path.
 
 ## Migration Plan
 
@@ -256,23 +248,19 @@ implemented unchanged alongside this design.
    logging disabled, then verify equivalent behavior across all three serving modes.
 7. Run Codex smoke tests against the hosted endpoints and verify model, optional reasoning effort,
    missing metadata, concurrent calls, and cold starts where applicable.
-8. Revise or supersede `add-codex-plugin-distribution` so the plugin defaults to the hosted URL and
-   exposes a documented, supported local stdio selection path.
-9. Update architecture, installation, privacy, operational, and rollback documentation before
+8. Update architecture, privacy, operational, and rollback documentation before
    promoting the endpoint.
 
 Rollback consists of removing the hosted MCP declaration and returning users to the existing local
 stdio path. The service stores no user state, so rollback requires no data migration.
 
-## Open Questions
+## Operational Decisions
 
-- Which of Deno Deploy, Cloudflare Workers, or a self-hosted Deno deployment will host the canonical
-  production MCP URL?
-- Which self-hosted packaging and service-manager examples are part of the supported release
-  contract?
-- Will production authentication use MCP OAuth discovery, a managed gateway, or a bearer token
-  sourced from user configuration?
-- What plugin configuration mechanism will select local stdio without making it the default MCP
-  declaration?
-- What retention and access policy will govern infrastructure-level request logs outside the
-  application process?
+- Deno Deploy is the canonical hosted runtime; Cloudflare Workers and self-hosted Deno are supported
+  compatibility targets.
+- Self-hosted deployment is supported through a container image and a systemd example that both run
+  the shared Deno entry point behind an HTTPS reverse proxy.
+- Hosted authentication uses a bearer token supplied only through runtime secret configuration.
+- Application telemetry excludes request bodies, authorization values, raw model names, and complete
+  Codex metadata. Platform access logging must apply the same exclusions and the shortest practical
+  retention period.
