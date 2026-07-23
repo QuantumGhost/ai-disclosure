@@ -31,7 +31,12 @@ export enum HostedProbeStatus {
 	Ready = "ready",
 }
 
-const HostedTelemetryMethodSchema = z.nativeEnum(HostedTelemetryMethod);
+const SupportedHostedTelemetryMethodSchema = z.enum([
+	HostedTelemetryMethod.Initialize,
+	HostedTelemetryMethod.NotificationsInitialized,
+	HostedTelemetryMethod.ToolsList,
+	HostedTelemetryMethod.ToolsCall,
+]);
 const McpRequestBodySchema = JSONRPCMessageSchema.or(JSONRPCMessageSchema.array());
 
 type McpRequestBody = JSONRPCMessage | JSONRPCMessage[];
@@ -350,7 +355,7 @@ function readTelemetryMethod(body: McpRequestBody): HostedTelemetryMethod {
 		return HostedTelemetryMethod.Unknown;
 	}
 
-	const method = HostedTelemetryMethodSchema.safeParse(body.method);
+	const method = SupportedHostedTelemetryMethodSchema.safeParse(body.method);
 	return method.success ? method.data : HostedTelemetryMethod.Unsupported;
 }
 

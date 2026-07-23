@@ -394,6 +394,27 @@ Deno.test("hosted handler releases request work when the client disconnects", as
 	assertEquals(observedCancellation, true);
 });
 
+Deno.test("hosted handler classifies telemetry sentinel collisions as unsupported methods", async () => {
+	const events: HostedTelemetryEvent[] = [];
+	const handler = createTestHandler({
+		telemetry: {
+			record(event): void {
+				events.push(event);
+			},
+		},
+	});
+
+	const response = await handler(createMcpRequest({
+		jsonrpc: "2.0",
+		id: 1,
+		method: HostedTelemetryMethod.Unknown,
+		params: {},
+	}));
+
+	assertEquals(response.status, 200);
+	assertEquals(events.map((event) => event.method), [HostedTelemetryMethod.Unsupported]);
+});
+
 Deno.test("hosted handler sanitizes invalid requests and operational telemetry", async () => {
 	const events: HostedTelemetryEvent[] = [];
 	const handler = createTestHandler({

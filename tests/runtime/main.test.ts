@@ -3,7 +3,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "../../src/mcp/protocol.ts";
-import { ModelContextSchema, ModelContextStatus } from "../../src/model_context/model_context.ts";
+import {
+	ModelContextSchema,
+	ModelContextStatus,
+	NO_MODEL_CONTEXT_SOURCE,
+} from "../../src/model_context/model_context.ts";
 
 const CLIENT_INFO = {
 	name: "ai-disclosure-stdio-integration-test",
@@ -68,7 +72,7 @@ Deno.test("stdio MCP server preserves unavailable fallback semantics", async () 
 			status: ModelContextStatus.Unavailable,
 			model: null,
 			reasoningLevel: null,
-			source: "none",
+			source: NO_MODEL_CONTEXT_SOURCE,
 			reason: "No supported Codex model context source was available.",
 		});
 	});
@@ -84,7 +88,7 @@ Deno.test("explicit stdio mode preserves the default startup contract", async ()
 			status: ModelContextStatus.Unavailable,
 			model: null,
 			reasoningLevel: null,
-			source: "none",
+			source: NO_MODEL_CONTEXT_SOURCE,
 			reason: "No supported Codex model context source was available.",
 		});
 	}, "stdio");

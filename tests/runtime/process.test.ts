@@ -7,7 +7,11 @@ import {
 	CODEX_TURN_METADATA_SOURCE,
 	MODEL_CONTEXT_TOOL_NAME,
 } from "../../src/mcp/protocol.ts";
-import { ModelContextSchema, ModelContextStatus } from "../../src/model_context/model_context.ts";
+import {
+	ModelContextSchema,
+	ModelContextStatus,
+	NO_MODEL_CONTEXT_SOURCE,
+} from "../../src/model_context/model_context.ts";
 
 type JsonPrimitive = boolean | number | string | null;
 type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;
@@ -89,7 +93,7 @@ Deno.test("self-hosted Deno entry point serves MCP and shuts down gracefully", a
 		]);
 		assertEquals(bodies[0].result.structuredContent.model, "self-hosted-test-model");
 		assertEquals(bodies[1].result.structuredContent.reasoningLevel, null);
-		assertEquals(bodies[2].result.structuredContent.source, "none");
+		assertEquals(bodies[2].result.structuredContent.source, NO_MODEL_CONTEXT_SOURCE);
 		assertEquals(bodies[3].result.structuredContent.source, CODEX_TURN_METADATA_SOURCE);
 	});
 });
