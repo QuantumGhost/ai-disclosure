@@ -14,9 +14,10 @@ The repository exposes two public TypeScript runtime entrypoints organized by li
 - `main.ts` owns long-lived process startup and selects local stdio or self-hosted HTTP mode; and
 - `serverless.ts` is loaded by Deno Deploy or Cloudflare Workers and imports only the hosted Web Standard graph.
 
-All other implementation, adapter, test, and smoke-utility TypeScript files live under `src/`. Keeping this root
-inventory exact makes the supported startup contract visible without treating internal modules as public
-entrypoints.
+All other implementation, adapter, and smoke-utility TypeScript files live under `src/`. Unit-test TypeScript files
+remain colocated with their source packages under `src/`, while integration-test TypeScript files live under the
+root `tests/` directory. Keeping this root inventory exact makes the supported startup contract visible without
+treating internal modules as public entrypoints.
 
 ## Source package ownership
 
