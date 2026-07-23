@@ -9,12 +9,11 @@ import {
 } from "../context.ts";
 import { createModelContextServer } from "../server.ts";
 import {
-	FixedWindowRateLimiter,
-	type HostedTelemetryEvent,
-	type HostedTelemetryOutcome,
-	type RateLimiter,
-	type TelemetrySink,
-} from "./capabilities.ts";
+	type AuthenticationMiddleware,
+	AuthenticationRequiredError,
+	createAuthenticationMiddleware,
+} from "./auth.ts";
+import { type HostedTelemetryEvent, type HostedTelemetryOutcome, type TelemetrySink } from "./capabilities.ts";
 import type { HostedRuntimeConfig } from "./config.ts";
 
 export const MCP_PATH = "/mcp";
@@ -32,11 +31,13 @@ const McpRequestBodySchema = JSONRPCMessageSchema.or(JSONRPCMessageSchema.array(
 type McpRequestBody = JSONRPCMessage | JSONRPCMessage[];
 
 export type HostedRequestHandlerOptions = {
+	authenticationMiddleware: AuthenticationMiddleware;
 	config: HostedRuntimeConfig;
 	resolver?: ModelContextResolver;
-	rateLimiter?: RateLimiter;
 	telemetry?: TelemetrySink;
 };
+
+export type ConfiguredHostedRequestHandlerOptions = Omit<HostedRequestHandlerOptions, "authenticationMiddleware">;
 
 export type HostedRequestHandler = (request: Request) => Promise<Response>;
 
@@ -59,16 +60,30 @@ type JsonResponseBody =
 type HandlerResult = {
 	response: Response;
 	outcome: HostedTelemetryOutcome;
+	method: string;
 	availability?: ModelContextStatus;
 };
 
+type AuthenticatedMcpPostHandler = (request: Request) => Promise<HandlerResult>;
+
+export function createConfiguredHostedRequestHandler(
+	options: ConfiguredHostedRequestHandlerOptions,
+): HostedRequestHandler {
+	return createHostedRequestHandler({
+		...options,
+		authenticationMiddleware: createAuthenticationMiddleware(options.config),
+	});
+}
+
 export function createHostedRequestHandler(options: HostedRequestHandlerOptions): HostedRequestHandler {
 	const resolver = options.resolver ?? createHostedModelContextResolver();
-	const rateLimiter = options.rateLimiter ?? new FixedWindowRateLimiter({
-		requests: options.config.rateLimitRequests,
-		windowMs: options.config.rateLimitWindowMs,
-	});
-	const expectedTokenDigest = digestToken(options.config.authToken);
+	const authenticatedMcpPost = options.authenticationMiddleware((request) =>
+		handleAuthenticatedMcpPost({
+			request,
+			config: options.config,
+			resolver,
+		})
+	);
 
 	return async (request: Request): Promise<Response> => {
 		const requestUrl = new URL(request.url);
@@ -92,10 +107,8 @@ export function createHostedRequestHandler(options: HostedRequestHandlerOptions)
 		return await handleMcpPost({
 			request,
 			config: options.config,
-			resolver,
-			rateLimiter,
+			authenticatedMcpPost,
 			telemetry: options.telemetry,
-			expectedTokenDigest: await expectedTokenDigest,
 		});
 	};
 }
@@ -103,16 +116,12 @@ export function createHostedRequestHandler(options: HostedRequestHandlerOptions)
 type HandleMcpPostOptions = {
 	request: Request;
 	config: HostedRuntimeConfig;
-	resolver: ModelContextResolver;
-	rateLimiter: RateLimiter;
+	authenticatedMcpPost: AuthenticatedMcpPostHandler;
 	telemetry?: TelemetrySink;
-	expectedTokenDigest: Uint8Array;
 };
 
 async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 	const startedAt = performance.now();
-	let telemetryMethod = "unknown";
-	let server: ReturnType<typeof createModelContextServer> | undefined;
 	const requestAbortController = new AbortController();
 	let timedOut = false;
 	const timeoutId = setTimeout(() => {
@@ -123,99 +132,48 @@ async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 	options.request.signal.addEventListener("abort", abortFromClient, { once: true });
 
 	let handlerResult: HandlerResult;
+	let allowedOrigin: string | null = null;
 	try {
 		const origin = validateOrigin(options.request.headers.get("origin"), options.config.allowedOrigins);
 		if (!origin.allowed) {
 			handlerResult = {
 				response: jsonErrorResponse(403, "Origin is not allowed."),
 				outcome: "forbidden_origin",
+				method: "unknown",
 			};
-			return await finalizeResponse(handlerResult, startedAt, telemetryMethod, options, null);
+		} else {
+			allowedOrigin = origin.value;
+			const controlledRequest = new Request(options.request, {
+				signal: requestAbortController.signal,
+			});
+			handlerResult = await options.authenticatedMcpPost(controlledRequest);
 		}
-
-		const authorization = await authenticateRequest(
-			options.request.headers.get("authorization"),
-			options.expectedTokenDigest,
-		);
-		if (!authorization.authenticated) {
-			handlerResult = {
-				response: jsonErrorResponse(401, "Authentication required.", {
-					"www-authenticate": "Bearer",
-				}),
-				outcome: "unauthorized",
-			};
-			return await finalizeResponse(handlerResult, startedAt, telemetryMethod, options, origin.value);
-		}
-
-		const declaredLength = parseContentLength(options.request.headers.get("content-length"));
-		if (declaredLength !== null && declaredLength > options.config.maxRequestBytes) {
-			handlerResult = {
-				response: jsonErrorResponse(413, "Request body is too large."),
-				outcome: "request_too_large",
-			};
-			return await finalizeResponse(handlerResult, startedAt, telemetryMethod, options, origin.value);
-		}
-
-		const rateLimitDecision = await options.rateLimiter.check(authorization.identity);
-		if (!rateLimitDecision.allowed) {
-			handlerResult = {
-				response: jsonErrorResponse(429, "Request rate limit exceeded.", {
-					"retry-after": String(rateLimitDecision.retryAfterSeconds ?? 1),
-				}),
-				outcome: "rate_limited",
-			};
-			return await finalizeResponse(handlerResult, startedAt, telemetryMethod, options, origin.value);
-		}
-
-		const controlledRequest = new Request(options.request, {
-			signal: requestAbortController.signal,
-		});
-		const parsedRequest = await readMcpRequest(controlledRequest, options.config.maxRequestBytes);
-		telemetryMethod = parsedRequest.method;
-
-		let availability: ModelContextStatus | undefined;
-		const requestResolver: ModelContextResolver = {
-			async resolve(requestContext?: ModelContext, signal?: AbortSignal) {
-				const modelContext = await options.resolver.resolve(requestContext, signal);
-				availability = modelContext.status;
-				return modelContext;
-			},
-		};
-
-		server = createModelContextServer({
-			resolver: requestResolver,
-			includeResource: false,
-		});
-		const transport = new WebStandardStreamableHTTPServerTransport({
-			sessionIdGenerator: undefined,
-			enableJsonResponse: true,
-		});
-		await server.connect(transport);
-
-		const transportResponse = await raceWithAbort<Response>(
-			transport.handleRequest(controlledRequest, { parsedBody: parsedRequest.body }),
-			requestAbortController.signal,
-		);
-		handlerResult = {
-			response: transportResponse,
-			outcome: classifyTransportOutcome(transportResponse),
-			availability,
-		};
 	} catch (error) {
 		if (timedOut) {
 			handlerResult = {
 				response: jsonErrorResponse(504, "Request execution timed out."),
 				outcome: "timed_out",
+				method: "unknown",
 			};
 		} else if (options.request.signal.aborted) {
 			handlerResult = {
 				response: jsonErrorResponse(499, "Client closed the request."),
 				outcome: "invalid_request",
+				method: "unknown",
+			};
+		} else if (error instanceof AuthenticationRequiredError) {
+			handlerResult = {
+				response: jsonErrorResponse(401, "Authentication required.", {
+					"www-authenticate": "Bearer",
+				}),
+				outcome: "unauthorized",
+				method: "unknown",
 			};
 		} else if (error instanceof RequestBodyTooLargeError) {
 			handlerResult = {
 				response: jsonErrorResponse(413, "Request body is too large."),
 				outcome: "request_too_large",
+				method: "unknown",
 			};
 		} else if (
 			error instanceof SyntaxError || error instanceof InvalidContentLengthError ||
@@ -224,40 +182,83 @@ async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 			handlerResult = {
 				response: jsonErrorResponse(400, "Request body is not valid JSON."),
 				outcome: "invalid_request",
+				method: "unknown",
 			};
 		} else {
 			handlerResult = {
 				response: jsonErrorResponse(500, "Internal server error."),
 				outcome: "internal_error",
+				method: "unknown",
 			};
 		}
 	} finally {
 		clearTimeout(timeoutId);
 		options.request.signal.removeEventListener("abort", abortFromClient);
-		if (server !== undefined) {
-			await server.close();
-		}
 	}
 
-	return await finalizeResponse(
-		handlerResult,
-		startedAt,
-		telemetryMethod,
-		options,
-		options.request.headers.get("origin"),
-	);
+	return await finalizeResponse(handlerResult, startedAt, options, allowedOrigin);
+}
+
+type HandleAuthenticatedMcpPostOptions = {
+	request: Request;
+	config: HostedRuntimeConfig;
+	resolver: ModelContextResolver;
+};
+
+async function handleAuthenticatedMcpPost(options: HandleAuthenticatedMcpPostOptions): Promise<HandlerResult> {
+	const declaredLength = parseContentLength(options.request.headers.get("content-length"));
+	if (declaredLength !== null && declaredLength > options.config.maxRequestBytes) {
+		return {
+			response: jsonErrorResponse(413, "Request body is too large."),
+			outcome: "request_too_large",
+			method: "unknown",
+		};
+	}
+
+	const parsedRequest = await readMcpRequest(options.request, options.config.maxRequestBytes);
+	let availability: ModelContextStatus | undefined;
+	const requestResolver: ModelContextResolver = {
+		async resolve(requestContext?: ModelContext, signal?: AbortSignal) {
+			const modelContext = await options.resolver.resolve(requestContext, signal);
+			availability = modelContext.status;
+			return modelContext;
+		},
+	};
+
+	const server = createModelContextServer({
+		resolver: requestResolver,
+		includeResource: false,
+	});
+	try {
+		const transport = new WebStandardStreamableHTTPServerTransport({
+			sessionIdGenerator: undefined,
+			enableJsonResponse: true,
+		});
+		await server.connect(transport);
+		const transportResponse = await raceWithAbort<Response>(
+			transport.handleRequest(options.request, { parsedBody: parsedRequest.body }),
+			options.request.signal,
+		);
+		return {
+			response: transportResponse,
+			outcome: classifyTransportOutcome(transportResponse),
+			method: parsedRequest.method,
+			availability,
+		};
+	} finally {
+		await server.close();
+	}
 }
 
 async function finalizeResponse(
 	result: HandlerResult,
 	startedAt: number,
-	method: string,
 	options: HandleMcpPostOptions,
 	allowedOrigin: string | null,
 ): Promise<Response> {
 	if (options.config.telemetryEnabled && options.telemetry !== undefined) {
 		const event: HostedTelemetryEvent = {
-			method,
+			method: result.method,
 			outcome: result.outcome,
 			latencyMs: Math.max(0, performance.now() - startedAt),
 			...(result.availability === undefined ? {} : { availability: result.availability }),
@@ -266,51 +267,6 @@ async function finalizeResponse(
 	}
 
 	return withCors(result.response, allowedOrigin);
-}
-
-async function authenticateRequest(
-	authorizationHeader: string | null,
-	expectedTokenDigest: Uint8Array,
-): Promise<{ authenticated: false } | { authenticated: true; identity: string }> {
-	if (authorizationHeader === null || !authorizationHeader.startsWith("Bearer ")) {
-		return { authenticated: false };
-	}
-
-	const suppliedToken = authorizationHeader.slice("Bearer ".length);
-	if (suppliedToken.length === 0) {
-		return { authenticated: false };
-	}
-
-	const suppliedTokenDigest = await digestToken(suppliedToken);
-	if (!equalBytes(suppliedTokenDigest, expectedTokenDigest)) {
-		return { authenticated: false };
-	}
-
-	return {
-		authenticated: true,
-		identity: toHex(suppliedTokenDigest),
-	};
-}
-
-async function digestToken(token: string): Promise<Uint8Array> {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-	return new Uint8Array(digest);
-}
-
-function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
-	if (left.length !== right.length) {
-		return false;
-	}
-
-	let difference = 0;
-	for (let index = 0; index < left.length; index += 1) {
-		difference |= left[index] ^ right[index];
-	}
-	return difference === 0;
-}
-
-function toHex(bytes: Uint8Array): string {
-	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function validateOrigin(

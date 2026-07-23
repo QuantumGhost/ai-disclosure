@@ -1,4 +1,5 @@
 import { assertEquals, assertThrows } from "@std/assert";
+import { SignJWT } from "jose";
 import { z } from "zod";
 
 import { ModelContextSchema } from "../context.ts";
@@ -6,17 +7,20 @@ import type { JsonValue } from "../json.ts";
 import { createJsonTelemetrySink, type TelemetrySink } from "./capabilities.ts";
 import { parseHostedRuntimeBindings } from "./bindings.ts";
 import { createCloudflareWorker, parseCloudflareHostedRuntimeConfig } from "./cloudflare.ts";
+import { AuthMode } from "./config.ts";
 import { createDenoHostedRequestHandler, readDenoHostedRuntimeConfig } from "./deno.ts";
 import { MCP_PATH } from "./handler.ts";
 
-const AUTH_TOKEN = "test-token-with-at-least-32-characters";
+const JWT_ISSUER = "https://issuer.example";
+const JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes";
+const JWT_TOKEN = await createJwt();
 const BINDINGS: Record<string, string | undefined> = {
-	MCP_AUTH_TOKEN: AUTH_TOKEN,
+	AUTH_MODE: "jwt",
+	JWT_ISSUER,
+	JWT_SECRET,
 	MCP_ALLOWED_ORIGINS: "https://example.com",
 	MCP_MAX_REQUEST_BYTES: "32768",
 	MCP_REQUEST_TIMEOUT_MS: "2500",
-	MCP_RATE_LIMIT_REQUESTS: "12",
-	MCP_RATE_LIMIT_WINDOW_MS: "30000",
 	MCP_TELEMETRY_ENABLED: "false",
 	CODEX_MODEL: "hosting-model-must-be-ignored",
 	CODEX_REASONING_LEVEL: "hosting-reasoning-must-be-ignored",
@@ -44,12 +48,12 @@ Deno.test("Deno and Cloudflare bindings produce identical hosted runtime configu
 
 	assertEquals(denoConfig, cloudflareConfig);
 	assertEquals(denoConfig, {
-		authToken: AUTH_TOKEN,
+		authMode: AuthMode.Jwt,
+		jwtIssuer: JWT_ISSUER,
+		jwtSecret: JWT_SECRET,
 		allowedOrigins: ["https://example.com"],
 		maxRequestBytes: 32768,
 		requestTimeoutMs: 2500,
-		rateLimitRequests: 12,
-		rateLimitWindowMs: 30000,
 		telemetryEnabled: false,
 	});
 });
@@ -57,26 +61,53 @@ Deno.test("Deno and Cloudflare bindings produce identical hosted runtime configu
 Deno.test("hosted bindings apply defaults and reject non-string values", () => {
 	assertEquals(
 		parseCloudflareHostedRuntimeConfig({
-			MCP_AUTH_TOKEN: AUTH_TOKEN,
+			JWT_ISSUER,
+			JWT_SECRET,
 		}),
 		{
-			authToken: AUTH_TOKEN,
+			authMode: AuthMode.Jwt,
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: JWT_SECRET,
 			allowedOrigins: [],
 			maxRequestBytes: 65_536,
 			requestTimeoutMs: 5_000,
-			rateLimitRequests: 60,
-			rateLimitWindowMs: 60_000,
 			telemetryEnabled: true,
 		},
 	);
 	assertThrows(
 		() =>
 			parseHostedRuntimeBindings({
-				MCP_AUTH_TOKEN: AUTH_TOKEN,
+				AUTH_MODE: "jwt",
+				JWT_ISSUER,
+				JWT_SECRET,
 				MCP_MAX_REQUEST_BYTES: 65_536,
 			}),
 		TypeError,
 		"MCP_MAX_REQUEST_BYTES must be a string.",
+	);
+	assertThrows(
+		() => parseHostedRuntimeBindings({ MCP_AUTH_TOKEN: "legacy-static-token" }),
+		Error,
+		"jwtIssuer",
+	);
+});
+
+Deno.test("none-mode bindings omit JWT and legacy rate-limit settings", () => {
+	assertEquals(
+		parseHostedRuntimeBindings({
+			AUTH_MODE: "none",
+			JWT_ISSUER: " ",
+			JWT_SECRET: "too-short",
+			MCP_RATE_LIMIT_REQUESTS: "1",
+			MCP_RATE_LIMIT_WINDOW_MS: "1000",
+		}),
+		{
+			authMode: AuthMode.None,
+			allowedOrigins: [],
+			maxRequestBytes: 65_536,
+			requestTimeoutMs: 5_000,
+			telemetryEnabled: true,
+		},
 	);
 });
 
@@ -99,8 +130,8 @@ Deno.test("Deno and Cloudflare adapters expose the same hosted MCP behavior", as
 	};
 
 	const [denoResponse, cloudflareResponse] = await Promise.all([
-		denoHandler(createMcpRequest(requestBody)),
-		cloudflareWorker.fetch(createMcpRequest(requestBody), BINDINGS, TEST_EXECUTION_CONTEXT),
+		denoHandler(createMcpRequest(requestBody, { token: JWT_TOKEN })),
+		cloudflareWorker.fetch(createMcpRequest(requestBody, { token: JWT_TOKEN }), BINDINGS, TEST_EXECUTION_CONTEXT),
 	]);
 	assertEquals(denoResponse.status, 200);
 	assertEquals(cloudflareResponse.status, 200);
@@ -110,12 +141,42 @@ Deno.test("Deno and Cloudflare adapters expose the same hosted MCP behavior", as
 	assertEquals(denoBody.result.structuredContent.model, null);
 });
 
+Deno.test("Deno and Cloudflare adapters default to JWT authentication", async () => {
+	const bindings = { JWT_ISSUER, JWT_SECRET };
+	const denoHandler = createDenoHostedRequestHandler(createEnvironmentReader(bindings), NOOP_TELEMETRY);
+	const cloudflareWorker = createCloudflareWorker({ telemetry: NOOP_TELEMETRY });
+	const requestBody = createToolCall(1);
+
+	const [denoUnauthorized, cloudflareUnauthorized] = await Promise.all([
+		denoHandler(createMcpRequest(requestBody)),
+		cloudflareWorker.fetch(createMcpRequest(requestBody), bindings, TEST_EXECUTION_CONTEXT),
+	]);
+	assertEquals([denoUnauthorized.status, cloudflareUnauthorized.status], [401, 401]);
+});
+
+Deno.test("Deno and Cloudflare adapters accept credential-free requests in none mode", async () => {
+	const bindings = { AUTH_MODE: "none" };
+	const denoHandler = createDenoHostedRequestHandler(createEnvironmentReader(bindings), NOOP_TELEMETRY);
+	const cloudflareWorker = createCloudflareWorker({ telemetry: NOOP_TELEMETRY });
+	const requestBody = createToolCall(1);
+
+	const [denoResponse, cloudflareResponse] = await Promise.all([
+		denoHandler(createMcpRequest(requestBody, { token: "not-a-jwt" })),
+		cloudflareWorker.fetch(
+			createMcpRequest(requestBody, { token: "not-a-jwt" }),
+			bindings,
+			TEST_EXECUTION_CONTEXT,
+		),
+	]);
+	assertEquals([denoResponse.status, cloudflareResponse.status], [200, 200]);
+});
+
 Deno.test("Cloudflare adapter composes its default telemetry sink", async () => {
 	const worker = createCloudflareWorker();
 	const response = await worker.fetch(
 		new Request("https://mcp.example/healthz"),
 		{
-			MCP_AUTH_TOKEN: AUTH_TOKEN,
+			AUTH_MODE: "none",
 			MCP_TELEMETRY_ENABLED: "false",
 		},
 		TEST_EXECUTION_CONTEXT,
@@ -143,15 +204,47 @@ Deno.test("createJsonTelemetrySink serializes only the normalized telemetry even
 	})]);
 });
 
-function createMcpRequest(body: JsonValue): Request {
+function createEnvironmentReader(bindings: Record<string, string>): { get(name: string): string | undefined } {
+	return {
+		get(name: string): string | undefined {
+			return bindings[name];
+		},
+	};
+}
+
+function createToolCall(id: number): JsonValue {
+	return {
+		jsonrpc: "2.0",
+		id,
+		method: "tools/call",
+		params: {
+			name: "get_coding_agent_model_context",
+			arguments: {},
+			_meta: {},
+		},
+	};
+}
+
+function createMcpRequest(body: JsonValue, options: { token?: string } = {}): Request {
+	const headers = new Headers({
+		accept: "application/json, text/event-stream",
+		"content-type": "application/json",
+		"mcp-protocol-version": "2025-06-18",
+	});
+	if (options.token !== undefined) {
+		headers.set("authorization", `Bearer ${options.token}`);
+	}
 	return new Request(`https://mcp.example${MCP_PATH}`, {
 		method: "POST",
-		headers: {
-			accept: "application/json, text/event-stream",
-			authorization: `Bearer ${AUTH_TOKEN}`,
-			"content-type": "application/json",
-			"mcp-protocol-version": "2025-06-18",
-		},
+		headers,
 		body: JSON.stringify(body),
 	});
+}
+
+async function createJwt(): Promise<string> {
+	return await new SignJWT({})
+		.setProtectedHeader({ alg: "HS256" })
+		.setIssuer(JWT_ISSUER)
+		.setExpirationTime(Math.floor(Date.now() / 1_000) + 3_600)
+		.sign(new TextEncoder().encode(JWT_SECRET));
 }

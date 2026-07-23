@@ -13,7 +13,7 @@ const SmokeConfigSchema = z.object({
 		const protocol = new URL(value).protocol;
 		return protocol === "http:" || protocol === "https:";
 	}, "MCP_SMOKE_URL must use http or https."),
-	authToken: z.string().min(1),
+	authToken: z.string().min(1).optional(),
 	model: z.string().min(1).default("gpt-5.6-sol"),
 	reasoningEffort: z.string().min(1).default("high"),
 	codexBin: z.string().min(1).default("codex"),
@@ -52,6 +52,7 @@ if (import.meta.main) {
 				model: config.model,
 				reasoningEffort: config.reasoningEffort,
 				proxyBaseUrl: `http://127.0.0.1:${proxyAddress.port}`,
+				bearerTokenEnvironmentVariable: config.authToken === undefined ? undefined : "MCP_AUTH_TOKEN",
 			}),
 			cwd,
 			env: createCodexEnvironment(codexHome, config.authToken),
@@ -100,15 +101,20 @@ async function requireIsolatedCodexHome(codexHome: string): Promise<void> {
 	}
 }
 
-function createCodexEnvironment(codexHome: string, authToken: string): Record<string, string> {
+function createCodexEnvironment(codexHome: string, authToken: string | undefined): Record<string, string> {
 	const environment = Deno.env.toObject();
+	delete environment.MCP_AUTH_TOKEN;
 	const noProxy = [environment.NO_PROXY, environment.no_proxy, "127.0.0.1", "localhost"]
 		.filter((value): value is string => value !== undefined && value !== "")
 		.join(",");
+	const authenticationEnvironment: Record<string, string> = {};
+	if (authToken !== undefined) {
+		authenticationEnvironment.MCP_AUTH_TOKEN = authToken;
+	}
 	return {
 		...environment,
+		...authenticationEnvironment,
 		CODEX_HOME: codexHome,
-		MCP_AUTH_TOKEN: authToken,
 		NO_PROXY: noProxy,
 		no_proxy: noProxy,
 	};

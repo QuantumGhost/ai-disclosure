@@ -1,7 +1,7 @@
 import { createJsonTelemetrySink, type TelemetrySink } from "./capabilities.ts";
 import { HOSTED_RUNTIME_BINDING_NAMES, parseHostedRuntimeBindings } from "./bindings.ts";
 import type { HostedRuntimeConfig } from "./config.ts";
-import { createHostedRequestHandler, type HostedRequestHandler } from "./handler.ts";
+import { createConfiguredHostedRequestHandler, type HostedRequestHandler } from "./handler.ts";
 
 export type DenoEnvironmentReader = {
 	get(name: string): string | undefined;
@@ -21,7 +21,7 @@ export function createDenoHostedRequestHandler(
 	environment: DenoEnvironmentReader = Deno.env,
 	telemetry: TelemetrySink = createJsonTelemetrySink(),
 ): HostedRequestHandler {
-	return createHostedRequestHandler({
+	return createConfiguredHostedRequestHandler({
 		config: readDenoHostedRuntimeConfig(environment),
 		telemetry,
 	});

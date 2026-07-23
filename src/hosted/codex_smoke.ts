@@ -51,6 +51,7 @@ export type CodexSmokeArgsOptions = {
 	model: string;
 	reasoningEffort: string;
 	proxyBaseUrl: string;
+	bearerTokenEnvironmentVariable?: string;
 };
 
 export function rewriteCodexSmokeRequest(payload: JsonValue, scenario: CodexSmokeScenario): JsonValue {
@@ -146,8 +147,14 @@ export function buildCodexSmokeArgs(options: CodexSmokeArgsOptions): string[] {
 		args.push(
 			"-c",
 			`mcp_servers.${server}.url=${JSON.stringify(`${baseUrl}/${scenario}`)}`,
-			"-c",
-			`mcp_servers.${server}.bearer_token_env_var="MCP_AUTH_TOKEN"`,
+		);
+		if (options.bearerTokenEnvironmentVariable !== undefined) {
+			args.push(
+				"-c",
+				`mcp_servers.${server}.bearer_token_env_var=${JSON.stringify(options.bearerTokenEnvironmentVariable)}`,
+			);
+		}
+		args.push(
 			"-c",
 			`mcp_servers.${server}.tools.get_coding_agent_model_context.approval_mode="approve"`,
 		);

@@ -8,7 +8,7 @@ const SmokeConfigSchema = z.object({
 		const protocol = new URL(value).protocol;
 		return protocol === "http:" || protocol === "https:";
 	}, "MCP_SMOKE_URL must use http or https."),
-	authToken: z.string().min(1),
+	authToken: z.string().min(1).optional(),
 	iterations: z.coerce.number().int().min(1).max(20).default(20),
 	concurrency: z.coerce.number().int().min(2).max(16).default(8),
 	maxColdStartMs: z.coerce.number().positive().default(5_000),
@@ -193,12 +193,7 @@ async function sendMcpRequest<TOutput>(
 ): Promise<TOutput> {
 	const response = await fetch(config.url, {
 		method: "POST",
-		headers: {
-			accept: "application/json, text/event-stream",
-			authorization: `Bearer ${config.authToken}`,
-			"content-type": "application/json",
-			"mcp-protocol-version": PROTOCOL_VERSION,
-		},
+		headers: createRequestHeaders(),
 		body: JSON.stringify(body),
 	});
 	if (response.headers.has("mcp-session-id")) {
@@ -208,6 +203,18 @@ async function sendMcpRequest<TOutput>(
 		throw new Error(`Hosted MCP request failed with HTTP ${response.status}.`);
 	}
 	return responseSchema.parse(await response.json());
+}
+
+function createRequestHeaders(): Headers {
+	const headers = new Headers({
+		accept: "application/json, text/event-stream",
+		"content-type": "application/json",
+		"mcp-protocol-version": PROTOCOL_VERSION,
+	});
+	if (config.authToken !== undefined) {
+		headers.set("authorization", `Bearer ${config.authToken}`);
+	}
+	return headers;
 }
 
 function createInitializeRequest(id: number): InitializeRequest {

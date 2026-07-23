@@ -89,9 +89,9 @@ sequenceDiagram
 	participant App as Shared MCP application
 	participant Resolver as Hosted resolver
 
-	Client->>Boundary: POST /mcp + Bearer token
-	Boundary->>Boundary: Validate origin and authentication
-	Boundary->>Boundary: Enforce size, rate, and timeout bounds
+	Client->>Boundary: POST /mcp + optional Bearer JWT
+	Boundary->>Boundary: Validate origin and run authentication middleware
+	Boundary->>Boundary: Enforce size and timeout bounds
 	Boundary->>Boundary: Parse JSON and create request-scoped transport
 	Boundary->>App: Dispatch MCP request
 	App->>Resolver: Resolve tools/call metadata
@@ -113,19 +113,26 @@ awaiting its graceful completion.
 
 Security controls run before MCP dispatch in this order:
 
-1. normalize and validate `Origin` when one is present;
-2. validate the bearer token using constant-time digest comparison;
-3. reject a declared or streamed body beyond the configured byte limit;
-4. apply the rate limiter to the authenticated token digest;
-5. parse JSON and dispatch MCP under the configured timeout.
+1. establish the request deadline and cancellation propagation;
+2. normalize and validate `Origin` when one is present;
+3. run the configured authentication middleware;
+4. reject a declared or streamed body beyond the configured byte limit; and
+5. parse JSON and dispatch MCP.
 
 The default empty origin allowlist accepts non-browser clients that omit `Origin` and rejects all requests that
 include it. Authentication controls access to the service but does not authenticate the model value inside request
-metadata.
+metadata. `AUTH_MODE` is resolved only during composition: an exhaustive factory registry selects either none or
+JWT middleware, and the core handler unconditionally wraps its POST delegate with the resulting common interface.
+The core request path has no mode-specific branch.
 
-The default fixed-window rate limiter is a platform-neutral in-memory implementation. Its state is limited to one
-process or Worker instance, which is sufficient as a bounded default but not a global distributed quota. A
-platform-backed implementation can be injected through `RateLimiter` without changing application or adapter code.
+None middleware delegates without reading `Authorization`. JWT middleware accepts only HS256, verifies the exact
+configured issuer and a future expiration, then validates decoded claims at the external boundary. A `sub` claim is
+neither required nor propagated. Credentials and claims never enter the MCP application or telemetry.
+
+There is no application-level rate limiter. The previous fixed-window counter was local to one process or Worker
+instance and therefore described a policy that serverless deployments could not consistently enforce. Replacement
+rate limiting is deferred to a separate design that can choose identity, consistency, storage, and platform
+ownership explicitly.
 
 TLS belongs to the deployment boundary. Deno Deploy and Cloudflare Workers provide managed HTTPS. Self-hosted
 deployments bind the native Deno listener behind Caddy, which terminates TLS and proxies to loopback. The health
@@ -138,8 +145,8 @@ assertion. It may contain session, thread, sandbox, workspace, Git, or other unr
 valid model value can be forged.
 
 The server therefore uses model metadata only to prepare disclosure context. It must not influence authorization,
-billing, rate-limit policy, entitlement, or any other security-sensitive decision. Only `model` and optional
-`reasoning_effort` survive validation, and only for the duration of the request.
+billing, entitlement, or any other security-sensitive decision. Only `model` and optional `reasoning_effort`
+survive validation, and only for the duration of the request.
 
 Application telemetry contains only:
 
@@ -155,8 +162,10 @@ logs so reverse-proxy defaults do not widen the data boundary.
 
 ## Hosted configuration boundary
 
-`src/hosted/config.ts` is the only source of application-level hosted defaults and validation. It defines bearer
-authentication, allowed origins, request size, request timeout, rate-limit window, and sanitized telemetry policy.
+`src/hosted/config.ts` is the only source of application-level hosted defaults and validation. It defines the
+`none | jwt` authentication discriminant, conditional JWT settings, allowed origins, request size, request timeout,
+and sanitized telemetry policy. JWT is the fail-closed default. JWT mode requires `JWT_ISSUER` and `JWT_SECRET`;
+none mode omits those fields from the internal configuration even if stale strings remain in the environment.
 
 Platform adapters only project native bindings into that schema:
 

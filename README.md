@@ -27,11 +27,11 @@ file and environment fallbacks.
 
 ## Register a hosted server directly with Codex
 
-Hosted access requires HTTPS and a bearer token. Obtain the MCP URL and token from the service operator, then make
-the token available to the process that starts Codex:
+JWT-protected hosted access requires HTTPS and an operator-issued HS256 JWT. Make the compact JWT available only to
+the process that starts Codex:
 
 ```bash
-export MCP_AUTH_TOKEN="replace-with-an-operator-issued-token"
+export MCP_AUTH_TOKEN="replace-with-an-operator-issued-jwt"
 export MCP_SERVER_URL="https://mcp.example.com/mcp"
 
 codex mcp add ai-disclosure-model-context \
@@ -40,21 +40,23 @@ codex mcp add ai-disclosure-model-context \
 codex mcp list
 ```
 
+`MCP_AUTH_TOKEN` is a client-local variable in this example. The hosted server never reads it as configuration.
 Restart the Codex client after changing persistent MCP configuration. The CLI, IDE extension, and ChatGPT desktop
-Codex client share the same Codex MCP configuration on a host.
+Codex client share the same Codex MCP configuration on a host. For a deliberately unauthenticated `AUTH_MODE=none`
+deployment, omit `--bearer-token-env-var` entirely.
 
 The repository's current non-production verification deployments are:
 
 - Deno Deploy: `https://ai-disclosure-mcp.quantumghost.deno.net/mcp`
 - Cloudflare Workers: `https://ai-disclosure-mcp.qg.workers.dev/mcp`
 
-They require the matching operator-managed bearer token and do not carry a production availability commitment.
+They require a matching operator-issued JWT and do not carry a production availability commitment.
 
 ## Hosted HTTP contract
 
 | Path       | Method                    | Authentication | Purpose                                                 |
 | ---------- | ------------------------- | -------------- | ------------------------------------------------------- |
-| `/mcp`     | `POST`                    | Bearer token   | Stateless Streamable HTTP MCP requests                  |
+| `/mcp`     | `POST`                    | Configured     | Stateless Streamable HTTP MCP requests                  |
 | `/mcp`     | `GET`, `DELETE`, or other | Not dispatched | Returns `405 Method Not Allowed`                        |
 | `/healthz` | `GET`                     | None           | Process health; returns `{"status":"ok"}`               |
 | `/readyz`  | `GET`                     | None           | Request-handler readiness; returns `{"status":"ready"}` |
@@ -68,22 +70,50 @@ initialize request reaching the same runtime instance.
 
 ## Run hosted mode locally
 
-`MCP_AUTH_TOKEN` is required and must contain at least 32 characters without surrounding whitespace.
+JWT authentication is enabled by default. Configure the exact issuer and a dedicated HS256 secret that encodes to
+at least 32 bytes:
 
 ```bash
-export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
+export AUTH_MODE=jwt
+export JWT_ISSUER="https://local-issuer.example"
+export JWT_SECRET="$(openssl rand -hex 32)"
 deno run --allow-env --allow-net main.ts serve
 ```
 
 `deno task mcp:http` is an optional development alias for the same command.
 
-The default listener is `0.0.0.0:8000`. In another shell, run the protocol smoke test:
+Issue a short-lived compact JWT with the same issuer and secret in an operator-controlled shell, then run the
+protocol smoke test:
 
 ```bash
-export MCP_AUTH_TOKEN="the-same-token-used-by-the-server"
+export MCP_AUTH_TOKEN="$(deno eval --allow-env '
+import { SignJWT } from "jose";
+const issuer = Deno.env.get("JWT_ISSUER");
+const secretValue = Deno.env.get("JWT_SECRET");
+if (issuer === undefined || secretValue === undefined) {
+  throw new Error("JWT_ISSUER and JWT_SECRET are required to issue a token.");
+}
+const secret = new TextEncoder().encode(secretValue);
+console.log(await new SignJWT({})
+  .setProtectedHeader({ alg: "HS256" })
+  .setIssuer(issuer)
+  .setExpirationTime("5m")
+  .sign(secret));
+')"
 export MCP_SMOKE_URL="http://127.0.0.1:8000/mcp"
 deno task smoke:hosted
 ```
+
+For a trusted environment with authentication enforced outside the application, start explicit none mode instead:
+
+```bash
+export AUTH_MODE=none
+unset JWT_ISSUER JWT_SECRET MCP_AUTH_TOKEN
+deno run --allow-env --allow-net main.ts serve
+```
+
+`AUTH_MODE=none` exposes `/mcp` without access authentication. Do not use it on an untrusted network without an
+external authentication boundary. The default listener is `0.0.0.0:8000`.
 
 The smoke runner verifies health, known, unknown, and unavailable model context, concurrent request isolation,
 absent session headers, and latency thresholds.
@@ -93,19 +123,24 @@ absent session headers, and latency thresholds.
 All three hosted modes use the same validated application configuration. Deno Deploy and self-hosted Deno read
 environment variables; Cloudflare Workers maps bindings with the same names.
 
-| Name                       | Required/default | Validation and behavior                                                                                                                   |
-| -------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `MCP_AUTH_TOKEN`           | Required         | At least 32 characters; stored only as a runtime secret                                                                                   |
-| `MCP_ALLOWED_ORIGINS`      | Empty            | Comma-separated HTTP(S) origins; an empty value rejects every request that carries `Origin` while allowing non-browser clients without it |
-| `MCP_MAX_REQUEST_BYTES`    | `65536`          | Integer from 1,024 through 1,048,576 bytes                                                                                                |
-| `MCP_REQUEST_TIMEOUT_MS`   | `5000`           | Integer from 100 through 30,000 milliseconds                                                                                              |
-| `MCP_RATE_LIMIT_REQUESTS`  | `60`             | Integer from 1 through 10,000 requests per window                                                                                         |
-| `MCP_RATE_LIMIT_WINDOW_MS` | `60000`          | Integer from 1,000 through 3,600,000 milliseconds                                                                                         |
-| `MCP_TELEMETRY_ENABLED`    | `true`           | `true` or `false`; controls sanitized application events                                                                                  |
+| Name                     | Required/default       | Validation and behavior                                                                                                                   |
+| ------------------------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_MODE`              | `jwt`                  | `jwt` or `none`; every other value is rejected                                                                                            |
+| `JWT_ISSUER`             | Required in `jwt` mode | Exact expected `iss` claim; non-empty and without surrounding whitespace                                                                  |
+| `JWT_SECRET`             | Required in `jwt` mode | Dedicated HS256 secret without surrounding whitespace; must encode to at least 32 bytes                                                   |
+| `MCP_ALLOWED_ORIGINS`    | Empty                  | Comma-separated HTTP(S) origins; an empty value rejects every request that carries `Origin` while allowing non-browser clients without it |
+| `MCP_MAX_REQUEST_BYTES`  | `65536`                | Integer from 1,024 through 1,048,576 bytes                                                                                                |
+| `MCP_REQUEST_TIMEOUT_MS` | `5000`                 | Integer from 100 through 30,000 milliseconds                                                                                              |
+| `MCP_TELEMETRY_ENABLED`  | `true`                 | `true` or `false`; controls sanitized application events                                                                                  |
 
-The built-in fixed-window limiter is local to a runtime instance and keys requests by the digest of the
-authenticated token. Deployments that require a globally consistent quota should inject a platform-backed limiter
-through the shared capability boundary.
+JWT mode accepts only HS256 tokens signed with `JWT_SECRET`, with an `iss` claim exactly equal to `JWT_ISSUER` and
+a numeric future `exp` claim. A `sub` claim is optional and is not consumed. None mode neither requires nor
+validates JWT settings and does not inspect the `Authorization` header.
+
+The application intentionally provides no rate limiting. The removed in-memory limiter could not enforce a
+consistent policy across independent serverless instances. Deployments that need request quotas must enforce them
+at a suitable external boundary until identity, consistency, storage, and platform ownership are designed in a
+separate OpenSpec change.
 
 Self-hosted listener settings are deliberately separate from application policy:
 
@@ -122,8 +157,9 @@ Deno Deploy is the canonical hosted runtime. The repository deployment configura
 runtime entry point. The module starts managed `Deno.serve` only when Deno Deploy executes it as the main module;
 importing it does not create a listener.
 
-Provision `MCP_AUTH_TOKEN` and any non-default runtime values as application environment secrets. Configure the
-deployment target and provide a Deno Deploy token through the environment before deploying:
+For JWT mode, provision `AUTH_MODE=jwt`, `JWT_ISSUER`, and secret-managed `JWT_SECRET` as application environment
+values. For none mode, set `AUTH_MODE=none` explicitly and remove stale JWT values. Configure the deployment target
+and provide a Deno Deploy token through the environment before deploying:
 
 ```bash
 export DENO_DEPLOY_ORG=example-org
@@ -137,13 +173,15 @@ variables with the same names. Keep environment files containing runtime values 
 
 ### Cloudflare Workers
 
-Configure the Worker target, provision the bearer token as a Workers secret, then deploy the committed Worker
-configuration:
+The committed Worker configuration defaults to `AUTH_MODE=jwt`. Configure the environment-specific issuer and
+provision the HS256 secret as a Workers secret before deploying:
 
 ```bash
 export CLOUDFLARE_WORKER_NAME=example-worker
 deno run --node-modules-dir=auto -A npm:wrangler@^4.33.2 \
-	secret put MCP_AUTH_TOKEN --name "$CLOUDFLARE_WORKER_NAME" --config wrangler.jsonc
+	secret put JWT_ISSUER --name "$CLOUDFLARE_WORKER_NAME" --config wrangler.jsonc
+deno run --node-modules-dir=auto -A npm:wrangler@^4.33.2 \
+	secret put JWT_SECRET --name "$CLOUDFLARE_WORKER_NAME" --config wrangler.jsonc
 deno task deploy:cloudflare
 ```
 
@@ -173,7 +211,8 @@ gracefully.
 
 Put the service behind an HTTPS reverse proxy. `deploy/caddy/Caddyfile` terminates TLS and proxies to
 `127.0.0.1:8000`; set `AI_DISCLOSURE_MCP_DOMAIN` in Caddy's service environment. Do not expose the native listener
-directly to an untrusted network, place tokens in command-line arguments, or commit secret environment files.
+directly to an untrusted network, place JWTs or secrets in command-line arguments, or commit secret environment
+files.
 
 ## Local stdio fallback
 
@@ -206,8 +245,8 @@ session, thread, sandbox, workspace, Git, or other fields beyond `model` and `re
 The hosted server treats the entire object as sensitive, client-supplied, and untrusted. It validates the object
 and projects only `model` and optional `reasoning_effort` for the lifetime of the request. It does not persist the
 request body or complete metadata, and it does not use the supplied values for authentication, authorization,
-billing, quotas, or policy decisions. A bearer token authenticates access to the service; it does not prove that a
-reported model value is genuine or that the caller is Codex.
+billing, quotas, or policy decisions. In JWT mode, a bearer JWT authenticates access to the service; it does not
+prove that a reported model value is genuine or that the caller is Codex.
 
 Application telemetry is limited to MCP method category, outcome, latency, and normalized availability. It excludes
 authorization values, request bodies, raw model names, complete metadata, session and thread identifiers, workspace
@@ -254,14 +293,12 @@ prerequisite and must never be inspected, shared, or committed.
 
 ## Troubleshooting
 
-- `401 Authentication required`: confirm the server secret and the environment variable named by
-  `--bearer-token-env-var` contain the same token, and restart Codex after exporting it.
+- `401 Authentication required`: confirm the bearer value is a non-expired HS256 JWT with the configured issuer and
+  signature. `JWT_SECRET` belongs only on the server or issuer; the client receives only the compact JWT.
 - `403 Origin is not allowed`: remove an unintended browser `Origin` header or add its normalized HTTP(S) origin to
   `MCP_ALLOWED_ORIGINS`.
 - `413 Request body is too large`: keep the MCP payload within `MCP_MAX_REQUEST_BYTES`; do not raise the limit
   without reviewing abuse and memory risk.
-- `429 Request rate limit exceeded`: wait for `Retry-After` or adjust the configured window after reviewing the
-  intended trust boundary.
 - `405 Method Not Allowed` on `/mcp`: expected for GET and DELETE; use POST with Streamable HTTP.
 - Deno Deploy serves stdio or fails during warming: inspect the application-level build configuration. An existing
   application setting can override `deno.jsonc`; set its runtime entrypoint to `serverless.ts` and redeploy.
@@ -269,6 +306,21 @@ prerequisite and must never be inspected, shared, or committed.
   `wrangler deploy` does not consume Deno's import map unless the npm modules are materialized.
 - Health succeeds but MCP fails: health endpoints intentionally bypass MCP authentication and only confirm handler
   availability; test `/mcp` with the protocol smoke runner.
+
+## Migrate from static-token authentication
+
+The server no longer accepts `MCP_AUTH_TOKEN` as hosted configuration. Choose one migration path:
+
+1. Keep access authentication by using the default `AUTH_MODE=jwt`, provisioning `JWT_ISSUER` and a dedicated
+   secret-managed `JWT_SECRET`, issuing time-bounded HS256 JWTs, and replacing each client's previous static token
+   with an issued compact JWT.
+2. Set `AUTH_MODE=none` explicitly only when a trusted gateway or private deployment boundary already authenticates
+   access. Remove server-side JWT settings and omit client bearer configuration.
+
+Remove obsolete application limiter settings from deployment configuration. Existing stale values are ignored, but
+they no longer provide any protection. If migration must be rolled back, restore the previous application version
+and its protected server-side `MCP_AUTH_TOKEN`, then restore matching client credentials; do not reuse `JWT_SECRET`
+as the old static token.
 
 ## Roll back hosted registration
 

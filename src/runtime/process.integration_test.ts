@@ -1,11 +1,27 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import { SignJWT } from "jose";
 import { z } from "zod";
 
 import { ModelContextSchema } from "../context.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
 
-const AUTH_TOKEN = "integration-token-with-at-least-32-characters";
+const JWT_ISSUER = "https://integration-issuer.example";
+const JWT_SECRET = "integration-jwt-secret-with-at-least-32-bytes";
+const JWT_TOKEN = await createJwt(Math.floor(Date.now() / 1_000) + 3_600);
+const EXPIRED_JWT_TOKEN = await createJwt(Math.floor(Date.now() / 1_000) - 1);
 const ALLOWED_ORIGIN = "https://allowed.example";
+const HOSTED_ENVIRONMENT_NAMES = [
+	"AUTH_MODE",
+	"JWT_ISSUER",
+	"JWT_SECRET",
+	"MCP_ALLOWED_ORIGINS",
+	"MCP_AUTH_TOKEN",
+	"MCP_HOST",
+	"MCP_MAX_REQUEST_BYTES",
+	"MCP_REQUEST_TIMEOUT_MS",
+	"MCP_TELEMETRY_ENABLED",
+	"PORT",
+] as const;
 const ToolResponseSchema = z.object({
 	result: z.object({
 		structuredContent: ModelContextSchema,
@@ -31,7 +47,8 @@ const HostedSmokeReportSchema = z.object({
 
 Deno.test("self-hosted Deno entry point serves MCP and shuts down gracefully", async () => {
 	await withHostedServer({
-		MCP_AUTH_TOKEN: AUTH_TOKEN,
+		JWT_ISSUER,
+		JWT_SECRET,
 		MCP_TELEMETRY_ENABLED: "false",
 	}, async (port) => {
 		const responses = await Promise.all([
@@ -71,11 +88,11 @@ Deno.test("self-hosted Deno entry point serves MCP and shuts down gracefully", a
 
 Deno.test("self-hosted Deno entry point enforces HTTP security and emits sanitized telemetry", async () => {
 	const output = await withHostedServer({
+		AUTH_MODE: "jwt",
+		JWT_ISSUER,
+		JWT_SECRET,
 		MCP_ALLOWED_ORIGINS: ALLOWED_ORIGIN,
-		MCP_AUTH_TOKEN: AUTH_TOKEN,
 		MCP_MAX_REQUEST_BYTES: "1024",
-		MCP_RATE_LIMIT_REQUESTS: "2",
-		MCP_RATE_LIMIT_WINDOW_MS: "60000",
 		MCP_TELEMETRY_ENABLED: "true",
 	}, async (port) => {
 		assertEquals((await fetch(`http://127.0.0.1:${port}/readyz`)).status, 200);
@@ -85,7 +102,7 @@ Deno.test("self-hosted Deno entry point enforces HTTP security and emits sanitiz
 
 		assertEquals((await fetchMcp(port, createToolCall(1), { includeAuthorization: false })).status, 401);
 		assertEquals(
-			(await fetchMcp(port, createToolCall(2), { token: "invalid-token-with-at-least-32-characters" })).status,
+			(await fetchMcp(port, createToolCall(2), { token: EXPIRED_JWT_TOKEN })).status,
 			401,
 		);
 		assertEquals((await fetchMcp(port, createToolCall(3), { origin: "not-an-origin" })).status, 403);
@@ -109,7 +126,9 @@ Deno.test("self-hosted Deno entry point enforces HTTP security and emits sanitiz
 		const acceptedResponse = await fetchMcp(port, createToolCall(6), { origin: ALLOWED_ORIGIN });
 		assertEquals(acceptedResponse.status, 200);
 		assertEquals(acceptedResponse.headers.get("access-control-allow-origin"), ALLOWED_ORIGIN);
-		assertEquals((await fetchMcp(port, createToolCall(7), { origin: ALLOWED_ORIGIN })).status, 429);
+		const repeatedResponse = await fetchMcp(port, createToolCall(7), { origin: ALLOWED_ORIGIN });
+		assertEquals(repeatedResponse.status, 200);
+		assertEquals(repeatedResponse.headers.has("retry-after"), false);
 	});
 
 	assertStringIncludes(output.stdout, '"outcome":"unauthorized"');
@@ -117,20 +136,39 @@ Deno.test("self-hosted Deno entry point enforces HTTP security and emits sanitiz
 	assertStringIncludes(output.stdout, '"outcome":"request_too_large"');
 	assertStringIncludes(output.stdout, '"outcome":"invalid_request"');
 	assertStringIncludes(output.stdout, '"outcome":"accepted"');
-	assertStringIncludes(output.stdout, '"outcome":"rate_limited"');
-	assertEquals(output.stdout.includes(AUTH_TOKEN), false);
+	assertEquals(output.stdout.includes("rate_limited"), false);
+	assertEquals(output.stdout.includes(JWT_TOKEN), false);
+	assertEquals(output.stdout.includes(JWT_SECRET), false);
 	assertEquals(output.stdout.includes("malformed-json"), false);
 });
 
+Deno.test("self-hosted Deno none mode accepts requests without valid credentials", async () => {
+	await withHostedServer({
+		AUTH_MODE: "none",
+		MCP_TELEMETRY_ENABLED: "false",
+	}, async (port) => {
+		const credentialFreeResponse = await fetchMcp(port, createToolCall(1), {
+			includeAuthorization: false,
+		});
+		const malformedCredentialResponse = await fetchMcp(port, createToolCall(2), {
+			token: "not-a-jwt",
+		});
+
+		assertEquals(credentialFreeResponse.status, 200);
+		assertEquals(malformedCredentialResponse.status, 200);
+	});
+});
+
 Deno.test("self-hosted Deno entry point rejects invalid listener ports", async () => {
-	const child = new Deno.Command("deno", {
+	const child = new Deno.Command(Deno.execPath(), {
 		args: ["run", "--allow-env", "--allow-net", "main.ts", "serve"],
 		stdout: "piped",
 		stderr: "piped",
-		env: {
-			MCP_AUTH_TOKEN: AUTH_TOKEN,
+		clearEnv: true,
+		env: createIsolatedEnvironment({
+			AUTH_MODE: "none",
 			PORT: "invalid",
-		},
+		}),
 	}).spawn();
 	const output = await child.output();
 
@@ -139,13 +177,12 @@ Deno.test("self-hosted Deno entry point rejects invalid listener ports", async (
 });
 
 Deno.test("process entry point rejects unsupported modes before starting a transport", async () => {
-	const output = await new Deno.Command("deno", {
+	const output = await new Deno.Command(Deno.execPath(), {
 		args: ["run", "--allow-env", "--allow-net", "main.ts", "unsupported"],
 		stdout: "piped",
 		stderr: "piped",
-		env: {
-			MCP_AUTH_TOKEN: AUTH_TOKEN,
-		},
+		clearEnv: true,
+		env: createIsolatedEnvironment({}),
 	}).output();
 
 	assertEquals(output.code, 64);
@@ -157,18 +194,18 @@ Deno.test("process entry point rejects unsupported modes before starting a trans
 
 Deno.test("hosted smoke runner verifies protocol scenarios and reports latency percentiles", async () => {
 	await withHostedServer({
-		MCP_AUTH_TOKEN: AUTH_TOKEN,
+		AUTH_MODE: "none",
 		MCP_TELEMETRY_ENABLED: "false",
 	}, async (port) => {
-		const output = await new Deno.Command("deno", {
+		const output = await new Deno.Command(Deno.execPath(), {
 			args: ["run", "--allow-env", "--allow-net", "src/smoke/hosted.ts"],
 			stdout: "piped",
 			stderr: "piped",
-			env: {
-				MCP_AUTH_TOKEN: AUTH_TOKEN,
+			clearEnv: true,
+			env: createIsolatedEnvironment({
 				MCP_SMOKE_ITERATIONS: "3",
 				MCP_SMOKE_URL: `http://127.0.0.1:${port}/mcp`,
-			},
+			}),
 		}).output();
 		const stderr = new TextDecoder().decode(output.stderr);
 		assertEquals(output.code, 0, stderr);
@@ -185,7 +222,7 @@ Deno.test("hosted smoke runner verifies protocol scenarios and reports latency p
 		assertEquals(typeof report.initializeMs.p95, "number");
 		assertEquals(typeof report.toolCallMs.p50, "number");
 		assertEquals(typeof report.toolCallMs.p95, "number");
-		assertEquals(JSON.stringify(report).includes(AUTH_TOKEN), false);
+		assertEquals(JSON.stringify(report).includes(JWT_TOKEN), false);
 	});
 });
 
@@ -199,15 +236,16 @@ async function withHostedServer(
 	run: (port: number) => Promise<void>,
 ): Promise<HostedProcessOutput> {
 	const port = reserveLoopbackPort();
-	const child = new Deno.Command("deno", {
+	const child = new Deno.Command(Deno.execPath(), {
 		args: ["run", "--allow-env", "--allow-net", "main.ts", "serve"],
 		stdout: "piped",
 		stderr: "piped",
-		env: {
+		clearEnv: true,
+		env: createIsolatedEnvironment({
 			...environment,
 			MCP_HOST: "127.0.0.1",
 			PORT: String(port),
-		},
+		}),
 	}).spawn();
 
 	let processOutput: Deno.CommandOutput;
@@ -275,12 +313,28 @@ function createMcpHeaders(
 		"mcp-protocol-version": "2025-06-18",
 	});
 	if (options.includeAuthorization !== false) {
-		headers.set("authorization", `Bearer ${options.token ?? AUTH_TOKEN}`);
+		headers.set("authorization", `Bearer ${options.token ?? JWT_TOKEN}`);
 	}
 	if (options.origin !== undefined) {
 		headers.set("origin", options.origin);
 	}
 	return headers;
+}
+
+async function createJwt(expiresAt: number): Promise<string> {
+	return await new SignJWT({})
+		.setProtectedHeader({ alg: "HS256" })
+		.setIssuer(JWT_ISSUER)
+		.setExpirationTime(expiresAt)
+		.sign(new TextEncoder().encode(JWT_SECRET));
+}
+
+function createIsolatedEnvironment(overrides: Record<string, string>): Record<string, string> {
+	const environment = Deno.env.toObject();
+	for (const name of HOSTED_ENVIRONMENT_NAMES) {
+		delete environment[name];
+	}
+	return { ...environment, ...overrides };
 }
 
 function reserveLoopbackPort(): number {

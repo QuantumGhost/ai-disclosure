@@ -2,18 +2,23 @@ import { z } from "zod";
 
 export const DEFAULT_MAX_REQUEST_BYTES = 64 * 1024;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 5_000;
-export const DEFAULT_RATE_LIMIT_REQUESTS = 60;
-export const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
 
 export type HostedRuntimeConfigInput = {
-	authToken?: string;
+	authMode?: string;
+	jwtIssuer?: string;
+	jwtSecret?: string;
 	allowedOrigins?: string;
 	maxRequestBytes?: string;
 	requestTimeoutMs?: string;
-	rateLimitRequests?: string;
-	rateLimitWindowMs?: string;
 	telemetryEnabled?: string;
 };
+
+export enum AuthMode {
+	None = "none",
+	Jwt = "jwt",
+}
+
+const AuthModeSchema = z.nativeEnum(AuthMode);
 
 const AllowedOriginsSchema = z.string().default("")
 	.transform((origins) => origins.split(",").map((origin) => origin.trim()).filter(Boolean))
@@ -29,20 +34,47 @@ const AllowedOriginsSchema = z.string().default("")
 	)
 	.transform((origins) => [...new Set(origins.map((origin) => new URL(origin).origin))]);
 
-const HostedRuntimeConfigSchema = z.object({
-	authToken: z.string().min(32).refine(
-		(token) => token.trim() === token,
-		"Token must not contain surrounding whitespace.",
-	),
+const CommonHostedRuntimeConfigSchema = z.object({
 	allowedOrigins: AllowedOriginsSchema,
 	maxRequestBytes: z.coerce.number().int().min(1_024).max(1024 * 1024).default(DEFAULT_MAX_REQUEST_BYTES),
 	requestTimeoutMs: z.coerce.number().int().min(100).max(30_000).default(DEFAULT_REQUEST_TIMEOUT_MS),
-	rateLimitRequests: z.coerce.number().int().min(1).max(10_000).default(DEFAULT_RATE_LIMIT_REQUESTS),
-	rateLimitWindowMs: z.coerce.number().int().min(1_000).max(3_600_000).default(DEFAULT_RATE_LIMIT_WINDOW_MS),
 	telemetryEnabled: z.enum(["true", "false"]).default("true").transform((enabled) => enabled === "true"),
 });
 
+const JwtIssuerSchema = z.string().min(1).refine(
+	(issuer) => issuer.trim() === issuer,
+	"Issuer must not contain surrounding whitespace.",
+);
+
+const JwtSecretSchema = z.string().refine(
+	(secret) => secret.trim() === secret,
+	"Secret must not contain surrounding whitespace.",
+).refine(
+	(secret) => new TextEncoder().encode(secret).byteLength >= 32,
+	"Secret must encode to at least 32 bytes.",
+);
+
+const JwtHostedRuntimeConfigSchema = CommonHostedRuntimeConfigSchema.extend({
+	authMode: z.literal(AuthMode.Jwt),
+	jwtIssuer: JwtIssuerSchema,
+	jwtSecret: JwtSecretSchema,
+});
+
+const NoneHostedRuntimeConfigSchema = CommonHostedRuntimeConfigSchema.extend({
+	authMode: z.literal(AuthMode.None),
+});
+
+const HostedRuntimeConfigSchema = z.object({
+	authMode: AuthModeSchema.default(AuthMode.Jwt),
+}).passthrough().pipe(
+	z.discriminatedUnion("authMode", [
+		NoneHostedRuntimeConfigSchema,
+		JwtHostedRuntimeConfigSchema,
+	]),
+);
+
 export type HostedRuntimeConfig = z.infer<typeof HostedRuntimeConfigSchema>;
+export type JwtHostedRuntimeConfig = z.infer<typeof JwtHostedRuntimeConfigSchema>;
 
 export function parseHostedRuntimeConfig(input: HostedRuntimeConfigInput): HostedRuntimeConfig {
 	return HostedRuntimeConfigSchema.parse(input);

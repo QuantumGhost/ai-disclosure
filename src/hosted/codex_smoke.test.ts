@@ -163,6 +163,7 @@ Deno.test("Codex smoke arguments enforce isolated ephemeral configuration withou
 		model: "gpt-5.6-sol",
 		reasoningEffort: "high",
 		proxyBaseUrl: "http://127.0.0.1:8123/",
+		bearerTokenEnvironmentVariable: "MCP_AUTH_TOKEN",
 	});
 
 	assertArrayIncludes(args, [
@@ -177,8 +178,20 @@ Deno.test("Codex smoke arguments enforce isolated ephemeral configuration withou
 	]);
 	const serialized = args.join(" ");
 	assertStringIncludes(serialized, 'mcp_servers.hosted_known.url="http://127.0.0.1:8123/known"');
+	assertStringIncludes(serialized, 'bearer_token_env_var="MCP_AUTH_TOKEN"');
 	assertStringIncludes(serialized, 'approval_mode="approve"');
 	assertEquals(serialized.includes("plugin"), false);
+});
+
+Deno.test("Codex smoke arguments omit bearer configuration for credential-free servers", () => {
+	const args = buildCodexSmokeArgs({
+		cwd: "/workspace/ai-disclosure",
+		model: "gpt-5.6-sol",
+		reasoningEffort: "high",
+		proxyBaseUrl: "http://127.0.0.1:8123",
+	});
+
+	assertEquals(args.join(" ").includes("bearer_token_env_var"), false);
 });
 
 function createToolCallRequest() {

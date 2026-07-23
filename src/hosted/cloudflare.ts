@@ -1,7 +1,7 @@
 import { createJsonTelemetrySink, type TelemetrySink } from "./capabilities.ts";
 import { type HostedRuntimeBindings, parseHostedRuntimeBindings } from "./bindings.ts";
 import type { HostedRuntimeConfig } from "./config.ts";
-import { createHostedRequestHandler, type HostedRequestHandler } from "./handler.ts";
+import { createConfiguredHostedRequestHandler, type HostedRequestHandler } from "./handler.ts";
 
 export type CloudflareHostedEnvironment = HostedRuntimeBindings;
 
@@ -37,7 +37,7 @@ export function createCloudflareWorker(options: CloudflareWorkerOptions = {}): C
 			environment: CloudflareHostedEnvironment,
 			_executionContext: CloudflareExecutionContext,
 		): Promise<Response> {
-			requestHandler ??= createHostedRequestHandler({
+			requestHandler ??= createConfiguredHostedRequestHandler({
 				config: parseCloudflareHostedRuntimeConfig(environment),
 				telemetry: options.telemetry ?? createJsonTelemetrySink(),
 			});

@@ -1,9 +1,14 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { z } from "zod";
 
+import { AuthMode } from "../hosted/config.ts";
+
 const WranglerConfigSchema = z.object({
 	main: z.string(),
 	workers_dev: z.boolean(),
+	vars: z.object({
+		AUTH_MODE: z.nativeEnum(AuthMode),
+	}).passthrough(),
 }).passthrough();
 
 Deno.test("deployment manifests use only the process and serverless entrypoints without embedded secrets", async () => {
@@ -34,6 +39,7 @@ Deno.test("deployment manifests use only the process and serverless entrypoints 
 	assertEquals("name" in wranglerConfig, false);
 	assertEquals(wranglerConfig.main, "serverless.ts");
 	assertEquals(wranglerConfig.workers_dev, true);
+	assertEquals(wranglerConfig.vars.AUTH_MODE, AuthMode.Jwt);
 	assertStringIncludes(dockerfile, 'CMD ["deno", "run", "--allow-env", "--allow-net", "main.ts", "serve"]');
 	assertStringIncludes(dockerfile, "CMD deno eval \"const response = await fetch('http://127.0.0.1:8000/readyz')");
 	assertEquals(dockerfile.includes("deno eval --allow-net"), false);
@@ -66,6 +72,8 @@ Deno.test("deployment manifests use only the process and serverless entrypoints 
 	});
 	assertEquals(serializedManifests.includes("test-token-with-at-least"), false);
 	assertEquals(/MCP_AUTH_TOKEN\s*[:=]\s*["'][^$]/.test(serializedManifests), false);
+	assertEquals(serializedManifests.includes("JWT_SECRET"), false);
+	assertEquals(serializedManifests.includes("MCP_RATE_LIMIT_"), false);
 	assertEquals(serializedManifests.includes('"entrypoint": "hosted.ts"'), false);
 	assertEquals(serializedManifests.includes("cloudflare/worker.ts"), false);
 });

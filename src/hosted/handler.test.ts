@@ -1,14 +1,25 @@
 import { assertEquals } from "@std/assert";
+import { SignJWT } from "jose";
 import { z } from "zod";
 
 import { type ModelContext, type ModelContextResolver, ModelContextSchema } from "../context.ts";
 import type { JsonValue } from "../json.ts";
 import { MODEL_CONTEXT_TOOL_NAME } from "../server.ts";
-import { FixedWindowRateLimiter, type HostedTelemetryEvent } from "./capabilities.ts";
+import type { AuthenticationMiddleware } from "./auth.ts";
+import type { HostedTelemetryEvent } from "./capabilities.ts";
 import { parseHostedRuntimeConfig } from "./config.ts";
-import { createHostedRequestHandler, HEALTH_PATH, MCP_PATH, READINESS_PATH } from "./handler.ts";
+import {
+	createConfiguredHostedRequestHandler,
+	createHostedRequestHandler,
+	HEALTH_PATH,
+	MCP_PATH,
+	READINESS_PATH,
+} from "./handler.ts";
 
-const AUTH_TOKEN = "test-token-with-at-least-32-characters";
+const JWT_ISSUER = "https://issuer.example";
+const JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes";
+const WRONG_JWT_SECRET = "wrong-jwt-secret-with-at-least-32-bytes";
+const AUTH_TOKEN = await createJwt();
 const PROTOCOL_VERSION = "2025-06-18";
 const StatusResponseSchema = z.object({ status: z.enum(["ok", "ready"]) });
 const JsonRpcErrorResponseSchema = z.object({
@@ -45,6 +56,28 @@ Deno.test("hosted handler exposes health checks and rejects stateless session me
 		assertEquals(response.headers.get("allow"), "POST");
 		assertEquals(response.headers.has("mcp-session-id"), false);
 	}
+});
+
+Deno.test("hosted handler composes an injected authentication middleware", async () => {
+	let middlewareCalls = 0;
+	const authenticationMiddleware: AuthenticationMiddleware = (next) => {
+		return async (request) => {
+			middlewareCalls += 1;
+			return await next(request);
+		};
+	};
+	const options = {
+		config: parseHostedRuntimeConfig({ authMode: "none" }),
+		authenticationMiddleware,
+	};
+	const handler = createHostedRequestHandler(options);
+
+	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high"), {
+		includeAuthorization: false,
+	}));
+
+	assertEquals(response.status, 200);
+	assertEquals(middlewareCalls, 1);
 });
 
 Deno.test("hosted handler rejects malformed HTTP request metadata", async () => {
@@ -96,18 +129,42 @@ Deno.test("hosted handler rejects JSON that is not a JSON-RPC message before dis
 });
 
 Deno.test("hosted handler sanitizes unexpected application errors", async () => {
+	const authenticationMiddleware: AuthenticationMiddleware = (_next) => {
+		return (_request) => Promise.reject(new Error("sensitive middleware failure"));
+	};
 	const handler = createHostedRequestHandler({
-		config: parseHostedRuntimeConfig({ authToken: AUTH_TOKEN }),
-		rateLimiter: {
-			check(): Promise<never> {
-				return Promise.reject(new Error("sensitive rate limiter failure"));
-			},
-		},
+		authenticationMiddleware,
+		config: parseHostedRuntimeConfig({ authMode: "none" }),
 	});
 
 	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high")));
 	assertEquals(response.status, 500);
 	assertEquals(JsonRpcErrorResponseSchema.parse(await response.json()).error.message, "Internal server error.");
+});
+
+Deno.test("none authentication middleware accepts absent and malformed credentials", async () => {
+	const handler = createConfiguredHostedRequestHandler({
+		config: parseHostedRuntimeConfig({ authMode: "none" }),
+	});
+
+	assertEquals(
+		(await handler(createMcpRequest(createToolCall(1, "model-a", "high"), {
+			includeAuthorization: false,
+		}))).status,
+		200,
+	);
+	assertEquals(
+		(await handler(createMcpRequest(createToolCall(2, "model-b", "low"), {
+			token: "not-a-jwt",
+		}))).status,
+		200,
+	);
+	assertEquals(
+		(await handler(createMcpRequest(createToolCall(3, "model-c", "medium"), {
+			token: await createJwt({ expiresAt: Math.floor(Date.now() / 1_000) - 1 }),
+		}))).status,
+		200,
+	);
 });
 
 Deno.test("hosted handler authenticates and validates Origin before MCP dispatch", async () => {
@@ -137,6 +194,30 @@ Deno.test("hosted handler authenticates and validates Origin before MCP dispatch
 	));
 	assertEquals(allowedResponse.status, 200);
 	assertEquals(allowedResponse.headers.get("access-control-allow-origin"), "https://allowed.example");
+});
+
+Deno.test("hosted handler returns sanitized failures for invalid JWT classes", async () => {
+	const handler = createTestHandler();
+	const invalidTokens = [
+		"not-a-jwt",
+		await createJwt({ algorithm: "HS384" }),
+		await createJwt({ secret: WRONG_JWT_SECRET }),
+		await createJwt({ issuer: "https://other-issuer.example" }),
+		await createJwt({ issuer: null }),
+		await createJwt({ expiresAt: null }),
+		await createJwt({ expiresAt: Math.floor(Date.now() / 1_000) - 1 }),
+		await createJwt({ invalidExpiration: true }),
+	];
+
+	for (const [index, token] of invalidTokens.entries()) {
+		const response = await handler(createMcpRequest(createToolCall(index + 1, "model-a", "high"), { token }));
+		assertEquals(response.status, 401);
+		assertEquals(response.headers.get("www-authenticate"), "Bearer");
+		assertEquals(
+			JsonRpcErrorResponseSchema.parse(await response.json()).error.message,
+			"Authentication required.",
+		);
+	}
 });
 
 Deno.test("hosted handler processes the stateless MCP lifecycle with direct JSON responses", async () => {
@@ -216,10 +297,11 @@ Deno.test("hosted handler preserves JSON-RPC batch dispatch", async () => {
 	assertEquals(bodies.map((body) => body.result.structuredContent.model), ["model-a", "model-b"]);
 });
 
-Deno.test("hosted handler enforces request size and rate limits", async () => {
-	const sizeHandler = createHostedRequestHandler({
+Deno.test("hosted handler enforces request size without application rate limiting", async () => {
+	const sizeHandler = createConfiguredHostedRequestHandler({
 		config: parseHostedRuntimeConfig({
-			authToken: AUTH_TOKEN,
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: JWT_SECRET,
 			maxRequestBytes: "1024",
 		}),
 	});
@@ -232,18 +314,19 @@ Deno.test("hosted handler enforces request size and rate limits", async () => {
 	}));
 	assertEquals(oversizedResponse.status, 413);
 
-	const rateHandler = createHostedRequestHandler({
+	const repeatedRequestHandler = createConfiguredHostedRequestHandler({
 		config: parseHostedRuntimeConfig({
-			authToken: AUTH_TOKEN,
-			rateLimitRequests: "1",
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: JWT_SECRET,
 		}),
-		rateLimiter: new FixedWindowRateLimiter({ requests: 1, windowMs: 60_000 }),
 	});
-	const acceptedResponse = await rateHandler(createMcpRequest(createToolCall(2, "model-a", "low")));
-	assertEquals(acceptedResponse.status, 200);
-	const limitedResponse = await rateHandler(createMcpRequest(createToolCall(3, "model-b", "high")));
-	assertEquals(limitedResponse.status, 429);
-	assertEquals(limitedResponse.headers.get("retry-after"), "60");
+	for (let requestId = 2; requestId <= 4; requestId += 1) {
+		const response = await repeatedRequestHandler(
+			createMcpRequest(createToolCall(requestId, `model-${requestId}`, "low")),
+		);
+		assertEquals(response.status, 200);
+		assertEquals(response.headers.has("retry-after"), false);
+	}
 });
 
 Deno.test("hosted handler times out work and propagates cancellation", async () => {
@@ -258,9 +341,10 @@ Deno.test("hosted handler times out work and propagates cancellation", async () 
 			});
 		},
 	};
-	const handler = createHostedRequestHandler({
+	const handler = createConfiguredHostedRequestHandler({
 		config: parseHostedRuntimeConfig({
-			authToken: AUTH_TOKEN,
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: JWT_SECRET,
 			requestTimeoutMs: "100",
 		}),
 		resolver,
@@ -283,8 +367,11 @@ Deno.test("hosted handler releases request work when the client disconnects", as
 			});
 		},
 	};
-	const handler = createHostedRequestHandler({
-		config: parseHostedRuntimeConfig({ authToken: AUTH_TOKEN }),
+	const handler = createConfiguredHostedRequestHandler({
+		config: parseHostedRuntimeConfig({
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: JWT_SECRET,
+		}),
 		resolver,
 	});
 	const abortController = new AbortController();
@@ -346,13 +433,36 @@ type CreateTestHandlerOptions = {
 };
 
 function createTestHandler(options: CreateTestHandlerOptions = {}) {
-	return createHostedRequestHandler({
+	return createConfiguredHostedRequestHandler({
 		config: parseHostedRuntimeConfig({
-			authToken: AUTH_TOKEN,
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: JWT_SECRET,
 			allowedOrigins: options.allowedOrigins,
 		}),
 		telemetry: options.telemetry,
 	});
+}
+
+type JwtFixtureOptions = {
+	algorithm?: "HS256" | "HS384";
+	expiresAt?: number | null;
+	invalidExpiration?: boolean;
+	issuer?: string | null;
+	secret?: string;
+};
+
+async function createJwt(options: JwtFixtureOptions = {}): Promise<string> {
+	let token = new SignJWT(options.invalidExpiration === true ? { exp: Number.NaN } : {})
+		.setProtectedHeader({ alg: options.algorithm ?? "HS256" });
+	const issuer = options.issuer === undefined ? JWT_ISSUER : options.issuer;
+	if (issuer !== null) {
+		token = token.setIssuer(issuer);
+	}
+	const expiresAt = options.expiresAt === undefined ? Math.floor(Date.now() / 1_000) + 3_600 : options.expiresAt;
+	if (expiresAt !== null && options.invalidExpiration !== true) {
+		token = token.setExpirationTime(expiresAt);
+	}
+	return await token.sign(new TextEncoder().encode(options.secret ?? JWT_SECRET));
 }
 
 function createMcpRequest(
