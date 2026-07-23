@@ -2,22 +2,24 @@ import { assertEquals } from "@std/assert";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
-import { MODEL_CONTEXT_TOOL_NAME } from "../mcp/server.ts";
+import { CODEX_TURN_METADATA_KEY, CODEX_TURN_METADATA_SOURCE, MODEL_CONTEXT_TOOL_NAME } from "../mcp/protocol.ts";
 import {
 	type ModelContext,
 	type ModelContextResolver,
 	ModelContextSchema,
+	ModelContextStatus,
 } from "../model_context/model_context.ts";
-import type { AuthenticationMiddleware } from "./_auth.ts";
-import { parseHostedRuntimeConfig } from "./_config.ts";
+import { type AuthenticationMiddleware, JwtAlgorithm } from "./_auth.ts";
+import { AuthMode, parseHostedRuntimeConfig } from "./_config.ts";
 import {
 	createConfiguredHostedRequestHandler,
 	createHostedRequestHandler,
 	HEALTH_PATH,
+	HostedProbeStatus,
 	MCP_PATH,
 	READINESS_PATH,
 } from "./_handler.ts";
-import type { HostedTelemetryEvent } from "./_telemetry.ts";
+import { type HostedTelemetryEvent, HostedTelemetryMethod } from "./_telemetry.ts";
 
 type JsonPrimitive = boolean | number | string | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -27,7 +29,7 @@ const JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes";
 const WRONG_JWT_SECRET = "wrong-jwt-secret-with-at-least-32-bytes";
 const AUTH_TOKEN = await createJwt();
 const PROTOCOL_VERSION = "2025-06-18";
-const StatusResponseSchema = z.object({ status: z.enum(["ok", "ready"]) });
+const StatusResponseSchema = z.object({ status: z.nativeEnum(HostedProbeStatus) });
 const JsonRpcErrorResponseSchema = z.object({
 	error: z.object({ message: z.string() }),
 });
@@ -48,11 +50,11 @@ Deno.test("hosted handler exposes health checks and rejects stateless session me
 
 	assertEquals(await responseSnapshot(await handler(new Request(`https://mcp.example${HEALTH_PATH}`))), {
 		status: 200,
-		body: { status: "ok" },
+		body: { status: HostedProbeStatus.Ok },
 	});
 	assertEquals(await responseSnapshot(await handler(new Request(`https://mcp.example${READINESS_PATH}`))), {
 		status: 200,
-		body: { status: "ready" },
+		body: { status: HostedProbeStatus.Ready },
 	});
 	assertEquals((await handler(new Request("https://mcp.example/missing"))).status, 404);
 
@@ -73,7 +75,7 @@ Deno.test("hosted handler composes an injected authentication middleware", async
 		};
 	};
 	const options = {
-		config: parseHostedRuntimeConfig({ authMode: "none" }),
+		config: parseHostedRuntimeConfig({ authMode: AuthMode.None }),
 		authenticationMiddleware,
 	};
 	const handler = createHostedRequestHandler(options);
@@ -131,7 +133,7 @@ Deno.test("hosted handler rejects JSON that is not a JSON-RPC message before dis
 	const response = await handler(createMcpRequest({ method: "tools/call" }));
 
 	assertEquals(response.status, 400);
-	assertEquals(events.map((event) => event.method), ["unknown"]);
+	assertEquals(events.map((event) => event.method), [HostedTelemetryMethod.Unknown]);
 });
 
 Deno.test("hosted handler sanitizes unexpected application errors", async () => {
@@ -140,7 +142,7 @@ Deno.test("hosted handler sanitizes unexpected application errors", async () => 
 	};
 	const handler = createHostedRequestHandler({
 		authenticationMiddleware,
-		config: parseHostedRuntimeConfig({ authMode: "none" }),
+		config: parseHostedRuntimeConfig({ authMode: AuthMode.None }),
 	});
 
 	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high")));
@@ -150,7 +152,7 @@ Deno.test("hosted handler sanitizes unexpected application errors", async () => 
 
 Deno.test("none authentication middleware accepts absent and malformed credentials", async () => {
 	const handler = createConfiguredHostedRequestHandler({
-		config: parseHostedRuntimeConfig({ authMode: "none" }),
+		config: parseHostedRuntimeConfig({ authMode: AuthMode.None }),
 	});
 
 	assertEquals(
@@ -206,7 +208,7 @@ Deno.test("hosted handler returns sanitized failures for invalid JWT classes", a
 	const handler = createTestHandler();
 	const invalidTokens = [
 		"not-a-jwt",
-		await createJwt({ algorithm: "HS384" }),
+		await createJwt({ algorithm: JwtAlgorithm.Hs384 }),
 		await createJwt({ secret: WRONG_JWT_SECRET }),
 		await createJwt({ issuer: "https://other-issuer.example" }),
 		await createJwt({ issuer: null }),
@@ -264,10 +266,10 @@ Deno.test("hosted handler processes the stateless MCP lifecycle with direct JSON
 	assertEquals(toolResponse.status, 200);
 	assertEquals(toolResponse.headers.has("mcp-session-id"), false);
 	assertEquals(toolBody.result.structuredContent, {
-		status: "known",
+		status: ModelContextStatus.Known,
 		model: "gpt-5.6-sol",
 		reasoningLevel: "high",
-		source: "request:x-codex-turn-metadata",
+		source: CODEX_TURN_METADATA_SOURCE,
 	});
 });
 
@@ -422,9 +424,9 @@ Deno.test("hosted handler sanitizes invalid requests and operational telemetry",
 	await handler(createMcpRequest(createToolCall(3, "raw-model-must-not-be-logged", "high")));
 	const serializedEvents = JSON.stringify(events);
 	assertEquals(serializedEvents.includes("raw-model-must-not-be-logged"), false);
-	assertEquals(serializedEvents.includes("x-codex-turn-metadata"), false);
+	assertEquals(serializedEvents.includes(CODEX_TURN_METADATA_KEY), false);
 	assertEquals(serializedEvents.includes("must-not-be-retained"), false);
-	assertEquals(events.some((event) => event.availability === "known"), true);
+	assertEquals(events.some((event) => event.availability === ModelContextStatus.Known), true);
 	for (const event of events) {
 		assertEquals(
 			Object.keys(event).every((key) => ["method", "outcome", "latencyMs", "availability"].includes(key)),
@@ -450,7 +452,7 @@ function createTestHandler(options: CreateTestHandlerOptions = {}) {
 }
 
 type JwtFixtureOptions = {
-	algorithm?: "HS256" | "HS384";
+	algorithm?: JwtAlgorithm;
 	expiresAt?: number | null;
 	invalidExpiration?: boolean;
 	issuer?: string | null;
@@ -459,7 +461,7 @@ type JwtFixtureOptions = {
 
 async function createJwt(options: JwtFixtureOptions = {}): Promise<string> {
 	let token = new SignJWT(options.invalidExpiration === true ? { exp: Number.NaN } : {})
-		.setProtectedHeader({ alg: options.algorithm ?? "HS256" });
+		.setProtectedHeader({ alg: options.algorithm ?? JwtAlgorithm.Hs256 });
 	const issuer = options.issuer === undefined ? JWT_ISSUER : options.issuer;
 	if (issuer !== null) {
 		token = token.setIssuer(issuer);
@@ -509,7 +511,7 @@ function createToolCall(id: number, model: string, reasoningEffort?: string) {
 			name: MODEL_CONTEXT_TOOL_NAME,
 			arguments: {},
 			_meta: {
-				"x-codex-turn-metadata": {
+				[CODEX_TURN_METADATA_KEY]: {
 					model,
 					...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }),
 					session_id: "must-not-be-retained",

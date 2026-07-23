@@ -1,8 +1,8 @@
-export type CloudflareDeployEnvironment = {
+type CloudflareDeployEnvironment = {
 	CLOUDFLARE_WORKER_NAME?: string;
 };
 
-export type CloudflareDeployTarget = {
+type CloudflareDeployTarget = {
 	workerName: string;
 };
 

@@ -1,9 +1,9 @@
-export type DenoDeployEnvironment = {
+type DenoDeployEnvironment = {
 	DENO_DEPLOY_ORG?: string;
 	DENO_DEPLOY_APP?: string;
 };
 
-export type DenoDeployTarget = {
+type DenoDeployTarget = {
 	org: string;
 	app: string;
 };

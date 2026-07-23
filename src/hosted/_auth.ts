@@ -5,6 +5,11 @@ import { AuthMode, type HostedRuntimeConfig } from "./_config.ts";
 
 const BEARER_PREFIX = "Bearer ";
 
+export enum JwtAlgorithm {
+	Hs256 = "HS256",
+	Hs384 = "HS384",
+}
+
 const JwtAuthenticationConfigSchema = z.object({
 	authMode: z.literal(AuthMode.Jwt),
 	jwtIssuer: z.string(),
@@ -56,7 +61,7 @@ function createJwtAuthenticationMiddleware(config: JwtAuthenticationConfig): Aut
 			const token = readBearerToken(request.headers.get("authorization"));
 			try {
 				const verifiedJwt = await jwtVerify(token, secret, {
-					algorithms: ["HS256"],
+					algorithms: [JwtAlgorithm.Hs256],
 					issuer: config.jwtIssuer,
 					requiredClaims: ["iss", "exp"],
 				});

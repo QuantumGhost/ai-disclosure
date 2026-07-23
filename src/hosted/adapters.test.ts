@@ -2,13 +2,21 @@ import { assertEquals, assertThrows } from "@std/assert";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
-import { ModelContextSchema } from "../model_context/model_context.ts";
+import { MODEL_CONTEXT_TOOL_NAME } from "../mcp/protocol.ts";
+import { ModelContextSchema, ModelContextStatus } from "../model_context/model_context.ts";
+import { JwtAlgorithm } from "./_auth.ts";
 import { parseHostedRuntimeBindings } from "./_bindings.ts";
-import { AuthMode } from "./_config.ts";
+import { AuthMode, BooleanEnvironmentValue } from "./_config.ts";
 import { MCP_PATH } from "./_handler.ts";
-import { createJsonTelemetrySink, type TelemetrySink } from "./_telemetry.ts";
-import { createCloudflareWorker, parseCloudflareHostedRuntimeConfig } from "./cloudflare.ts";
-import { createDenoHostedRequestHandler, readDenoHostedRuntimeConfig } from "./deno.ts";
+import { parseCloudflareHostedRuntimeConfig, readDenoHostedRuntimeConfig } from "./_runtime_config.ts";
+import {
+	createJsonTelemetrySink,
+	HostedTelemetryMethod,
+	HostedTelemetryOutcome,
+	type TelemetrySink,
+} from "./_telemetry.ts";
+import { createCloudflareWorker } from "./cloudflare.ts";
+import { createDenoHostedRequestHandler } from "./deno.ts";
 
 type JsonPrimitive = boolean | number | string | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -17,13 +25,13 @@ const JWT_ISSUER = "https://issuer.example";
 const JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes";
 const JWT_TOKEN = await createJwt();
 const BINDINGS: Record<string, string | undefined> = {
-	AUTH_MODE: "jwt",
+	AUTH_MODE: AuthMode.Jwt,
 	JWT_ISSUER,
 	JWT_SECRET,
 	MCP_ALLOWED_ORIGINS: "https://example.com",
 	MCP_MAX_REQUEST_BYTES: "32768",
 	MCP_REQUEST_TIMEOUT_MS: "2500",
-	MCP_TELEMETRY_ENABLED: "false",
+	MCP_TELEMETRY_ENABLED: BooleanEnvironmentValue.False,
 	CODEX_MODEL: "hosting-model-must-be-ignored",
 	CODEX_REASONING_LEVEL: "hosting-reasoning-must-be-ignored",
 };
@@ -79,7 +87,7 @@ Deno.test("hosted bindings apply defaults and reject non-string values", () => {
 	assertThrows(
 		() =>
 			parseHostedRuntimeBindings({
-				AUTH_MODE: "jwt",
+				AUTH_MODE: AuthMode.Jwt,
 				JWT_ISSUER,
 				JWT_SECRET,
 				MCP_MAX_REQUEST_BYTES: 65_536,
@@ -97,7 +105,7 @@ Deno.test("hosted bindings apply defaults and reject non-string values", () => {
 Deno.test("none-mode bindings omit JWT and legacy rate-limit settings", () => {
 	assertEquals(
 		parseHostedRuntimeBindings({
-			AUTH_MODE: "none",
+			AUTH_MODE: AuthMode.None,
 			JWT_ISSUER: " ",
 			JWT_SECRET: "too-short",
 			MCP_RATE_LIMIT_REQUESTS: "1",
@@ -125,7 +133,7 @@ Deno.test("Deno and Cloudflare adapters expose the same hosted MCP behavior", as
 		id: 1,
 		method: "tools/call",
 		params: {
-			name: "get_coding_agent_model_context",
+			name: MODEL_CONTEXT_TOOL_NAME,
 			arguments: {},
 			_meta: {},
 		},
@@ -157,7 +165,7 @@ Deno.test("Deno and Cloudflare adapters default to JWT authentication", async ()
 });
 
 Deno.test("Deno and Cloudflare adapters accept credential-free requests in none mode", async () => {
-	const bindings = { AUTH_MODE: "none" };
+	const bindings = { AUTH_MODE: AuthMode.None };
 	const denoHandler = createDenoHostedRequestHandler(createEnvironmentReader(bindings), NOOP_TELEMETRY);
 	const cloudflareWorker = createCloudflareWorker({ telemetry: NOOP_TELEMETRY });
 	const requestBody = createToolCall(1);
@@ -178,8 +186,8 @@ Deno.test("Cloudflare adapter composes its default telemetry sink", async () => 
 	const response = await worker.fetch(
 		new Request("https://mcp.example/healthz"),
 		{
-			AUTH_MODE: "none",
-			MCP_TELEMETRY_ENABLED: "false",
+			AUTH_MODE: AuthMode.None,
+			MCP_TELEMETRY_ENABLED: BooleanEnvironmentValue.False,
 		},
 		TEST_EXECUTION_CONTEXT,
 	);
@@ -192,17 +200,17 @@ Deno.test("createJsonTelemetrySink serializes only the normalized telemetry even
 	const sink = createJsonTelemetrySink((line) => lines.push(line));
 
 	sink.record({
-		method: "tools/call",
-		outcome: "accepted",
+		method: HostedTelemetryMethod.ToolsCall,
+		outcome: HostedTelemetryOutcome.Accepted,
 		latencyMs: 12.5,
-		availability: "known",
+		availability: ModelContextStatus.Known,
 	});
 
 	assertEquals(lines, [JSON.stringify({
-		method: "tools/call",
-		outcome: "accepted",
+		method: HostedTelemetryMethod.ToolsCall,
+		outcome: HostedTelemetryOutcome.Accepted,
 		latencyMs: 12.5,
-		availability: "known",
+		availability: ModelContextStatus.Known,
 	})]);
 });
 
@@ -220,7 +228,7 @@ function createToolCall(id: number): JsonValue {
 		id,
 		method: "tools/call",
 		params: {
-			name: "get_coding_agent_model_context",
+			name: MODEL_CONTEXT_TOOL_NAME,
 			arguments: {},
 			_meta: {},
 		},
@@ -245,7 +253,7 @@ function createMcpRequest(body: JsonValue, options: { token?: string } = {}): Re
 
 async function createJwt(): Promise<string> {
 	return await new SignJWT({})
-		.setProtectedHeader({ alg: "HS256" })
+		.setProtectedHeader({ alg: JwtAlgorithm.Hs256 })
 		.setIssuer(JWT_ISSUER)
 		.setExpirationTime(Math.floor(Date.now() / 1_000) + 3_600)
 		.sign(new TextEncoder().encode(JWT_SECRET));

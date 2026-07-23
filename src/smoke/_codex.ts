@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { ModelContext } from "../model_context/model_context.ts";
+import { CODEX_TURN_METADATA_KEY, MODEL_CONTEXT_TOOL_NAME } from "../mcp/protocol.ts";
+import { type ModelContext, ModelContextSchema } from "../model_context/model_context.ts";
 import { JsonObjectSchema, type JsonValue, JsonValueSchema } from "./_json.ts";
 
-const TURN_METADATA_KEY = "x-codex-turn-metadata";
 const JsonRpcToolCallSchema = z.object({
 	method: z.literal("tools/call"),
 	params: z.object({
@@ -15,28 +15,40 @@ const JsonRpcToolCallSchema = z.object({
 const CodexTurnMetadataSchema = z.object({
 	model: z.string().trim().min(1),
 }).passthrough().transform(({ model }) => ({ model }));
-const ModelContextSchema = z.object({
-	status: z.enum(["known", "unknown", "unavailable"]),
-	model: z.string().nullable(),
-	reasoningLevel: z.string().nullable(),
-	source: z.string(),
-	reason: z.string().optional(),
-});
+
+export enum CodexSmokeScenario {
+	Known = "known",
+	UnknownReasoning = "unknown",
+	Unavailable = "unavailable",
+}
+
+export enum CodexSmokeServer {
+	HostedKnown = "hosted_known",
+	HostedUnknown = "hosted_unknown",
+	HostedUnavailable = "hosted_unavailable",
+}
+
+export const CodexSmokeScenarioSchema = z.nativeEnum(CodexSmokeScenario);
+const CodexSmokeServerSchema = z.nativeEnum(CodexSmokeServer);
 
 export const CODEX_SMOKE_SERVERS = [
-	"hosted_known",
-	"hosted_unknown",
-	"hosted_unavailable",
+	CodexSmokeServer.HostedKnown,
+	CodexSmokeServer.HostedUnknown,
+	CodexSmokeServer.HostedUnavailable,
 ] as const;
 
-export type CodexSmokeServer = typeof CODEX_SMOKE_SERVERS[number];
+const CODEX_SMOKE_SCENARIO_BY_SERVER = {
+	[CodexSmokeServer.HostedKnown]: CodexSmokeScenario.Known,
+	[CodexSmokeServer.HostedUnknown]: CodexSmokeScenario.UnknownReasoning,
+	[CodexSmokeServer.HostedUnavailable]: CodexSmokeScenario.Unavailable,
+} satisfies Record<CodexSmokeServer, CodexSmokeScenario>;
 
 const CompletedCodexToolEventSchema = z.object({
 	type: z.literal("item.completed"),
 	item: z.object({
 		type: z.literal("mcp_tool_call"),
-		server: z.enum(CODEX_SMOKE_SERVERS),
-		tool: z.literal("get_coding_agent_model_context"),
+		server: CodexSmokeServerSchema,
+		tool: z.literal(MODEL_CONTEXT_TOOL_NAME),
 		status: z.literal("completed"),
 		result: z.object({
 			structured_content: ModelContextSchema,
@@ -44,9 +56,7 @@ const CompletedCodexToolEventSchema = z.object({
 	}),
 });
 
-export type CodexSmokeScenario = "known" | "unknown" | "unavailable";
-
-export type CodexSmokeArgsOptions = {
+type CodexSmokeArgsOptions = {
 	cwd: string;
 	model: string;
 	reasoningEffort: string;
@@ -55,7 +65,7 @@ export type CodexSmokeArgsOptions = {
 };
 
 export function rewriteCodexSmokeRequest(payload: JsonValue, scenario: CodexSmokeScenario): JsonValue {
-	if (scenario === "known") {
+	if (scenario === CodexSmokeScenario.Known) {
 		return payload;
 	}
 	if (Array.isArray(payload)) {
@@ -70,11 +80,11 @@ export function rewriteCodexSmokeRequest(payload: JsonValue, scenario: CodexSmok
 
 	const params = JsonObjectSchema.parse(requestObject.data.params);
 	const rewrittenMeta = { ...toolCall.data.meta };
-	if (scenario === "unavailable") {
-		delete rewrittenMeta[TURN_METADATA_KEY];
+	if (scenario === CodexSmokeScenario.Unavailable) {
+		delete rewrittenMeta[CODEX_TURN_METADATA_KEY];
 	} else {
-		const turnMetadata = CodexTurnMetadataSchema.safeParse(rewrittenMeta[TURN_METADATA_KEY]);
-		rewrittenMeta[TURN_METADATA_KEY] = turnMetadata.success ? { model: turnMetadata.data.model } : {};
+		const turnMetadata = CodexTurnMetadataSchema.safeParse(rewrittenMeta[CODEX_TURN_METADATA_KEY]);
+		rewrittenMeta[CODEX_TURN_METADATA_KEY] = turnMetadata.success ? { model: turnMetadata.data.model } : {};
 	}
 
 	return {
@@ -105,9 +115,9 @@ export function extractCodexSmokeResults(output: string): Record<CodexSmokeServe
 	}
 
 	return {
-		hosted_known: requireCodexSmokeResult(results, "hosted_known"),
-		hosted_unknown: requireCodexSmokeResult(results, "hosted_unknown"),
-		hosted_unavailable: requireCodexSmokeResult(results, "hosted_unavailable"),
+		[CodexSmokeServer.HostedKnown]: requireCodexSmokeResult(results, CodexSmokeServer.HostedKnown),
+		[CodexSmokeServer.HostedUnknown]: requireCodexSmokeResult(results, CodexSmokeServer.HostedUnknown),
+		[CodexSmokeServer.HostedUnavailable]: requireCodexSmokeResult(results, CodexSmokeServer.HostedUnavailable),
 	};
 }
 
@@ -143,7 +153,7 @@ export function buildCodexSmokeArgs(options: CodexSmokeArgsOptions): string[] {
 	];
 	const baseUrl = options.proxyBaseUrl.replace(/\/$/, "");
 	for (const server of CODEX_SMOKE_SERVERS) {
-		const scenario = server.replace("hosted_", "");
+		const scenario = CODEX_SMOKE_SCENARIO_BY_SERVER[server];
 		args.push(
 			"-c",
 			`mcp_servers.${server}.url=${JSON.stringify(`${baseUrl}/${scenario}`)}`,
@@ -156,12 +166,12 @@ export function buildCodexSmokeArgs(options: CodexSmokeArgsOptions): string[] {
 		}
 		args.push(
 			"-c",
-			`mcp_servers.${server}.tools.get_coding_agent_model_context.approval_mode="approve"`,
+			`mcp_servers.${server}.tools.${MODEL_CONTEXT_TOOL_NAME}.approval_mode="approve"`,
 		);
 	}
 	args.push(
-		"Call get_coding_agent_model_context exactly once from each configured MCP server: " +
-			"hosted_known, hosted_unknown, and hosted_unavailable. Do not call any other tool. " +
+		`Call ${MODEL_CONTEXT_TOOL_NAME} exactly once from each configured MCP server: ` +
+			`${CODEX_SMOKE_SERVERS.join(", ")}. Do not call any other tool. ` +
 			"After all three calls complete, return only a JSON object keyed by those server names.",
 	);
 	return args;

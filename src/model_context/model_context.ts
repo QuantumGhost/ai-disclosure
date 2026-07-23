@@ -1,16 +1,53 @@
 import { z } from "zod";
 
-export type ModelContextStatus = "known" | "unknown" | "unavailable";
+export enum ModelContextStatus {
+	Known = "known",
+	UnknownReasoning = "unknown",
+	Unavailable = "unavailable",
+}
 
-export const ModelContextSchema = z.object({
-	status: z.enum(["known", "unknown", "unavailable"]),
-	model: z.string().nullable(),
-	reasoningLevel: z.string().nullable(),
-	source: z.string(),
-	reason: z.string().optional(),
-});
+export const NO_MODEL_CONTEXT_SOURCE = "none";
 
-export type ModelContext = z.infer<typeof ModelContextSchema>;
+const ModelContextStatusSchema = z.nativeEnum(ModelContextStatus);
+const ModelContextValueSchema = z.string().trim().min(1);
+const ModelContextSourceSchema = z.string().trim().min(1);
+const ModelContextReasonSchema = z.string().trim().min(1);
+
+const KnownModelContextSchema = z.object({
+	status: z.literal(ModelContextStatus.Known),
+	model: ModelContextValueSchema,
+	reasoningLevel: ModelContextValueSchema,
+	source: ModelContextSourceSchema,
+}).strict();
+
+const UnknownReasoningModelContextSchema = z.object({
+	status: z.literal(ModelContextStatus.UnknownReasoning),
+	model: ModelContextValueSchema,
+	reasoningLevel: z.null(),
+	source: ModelContextSourceSchema,
+	reason: ModelContextReasonSchema,
+}).strict();
+
+const UnavailableModelContextSchema = z.object({
+	status: z.literal(ModelContextStatus.Unavailable),
+	model: z.null(),
+	reasoningLevel: z.null(),
+	source: ModelContextSourceSchema,
+	reason: ModelContextReasonSchema,
+}).strict();
+
+const ModelContextVariantSchema = z.discriminatedUnion("status", [
+	KnownModelContextSchema,
+	UnknownReasoningModelContextSchema,
+	UnavailableModelContextSchema,
+]);
+
+export type ModelContext = z.infer<typeof ModelContextVariantSchema>;
+
+export const ModelContextSchema = z.intersection(
+	z.object({ status: ModelContextStatusSchema }).passthrough(),
+	ModelContextVariantSchema,
+);
 
 export type ModelContextResolver = {
 	resolve(requestContext?: ModelContext, signal?: AbortSignal): Promise<ModelContext>;
@@ -49,10 +86,10 @@ export function createHostedModelContextResolver(): ModelContextResolver {
 		resolve(requestContext?: ModelContext): Promise<ModelContext> {
 			return Promise.resolve(
 				requestContext ?? {
-					status: "unavailable",
+					status: ModelContextStatus.Unavailable,
 					model: null,
 					reasoningLevel: null,
-					source: "none",
+					source: NO_MODEL_CONTEXT_SOURCE,
 					reason: "No supported Codex request metadata was available.",
 				},
 			);
@@ -70,7 +107,7 @@ export function parseCodexContextJson(contextText: string, source: string): Mode
 	} catch (error) {
 		if (error instanceof SyntaxError) {
 			return {
-				status: "unavailable",
+				status: ModelContextStatus.Unavailable,
 				model: null,
 				reasoningLevel: null,
 				source,
@@ -91,7 +128,7 @@ function modelContextFromCodexInput(contextInput: CodexContextInput, source: str
 
 	if (model === null) {
 		return {
-			status: "unavailable",
+			status: ModelContextStatus.Unavailable,
 			model: null,
 			reasoningLevel: null,
 			source,
@@ -102,7 +139,7 @@ function modelContextFromCodexInput(contextInput: CodexContextInput, source: str
 	const reasoningLevel = readReasoningLevel(contextInput);
 	if (reasoningLevel === null) {
 		return {
-			status: "unknown",
+			status: ModelContextStatus.UnknownReasoning,
 			model,
 			reasoningLevel: null,
 			source,
@@ -111,7 +148,7 @@ function modelContextFromCodexInput(contextInput: CodexContextInput, source: str
 	}
 
 	return {
-		status: "known",
+		status: ModelContextStatus.Known,
 		model,
 		reasoningLevel,
 		source,
@@ -120,7 +157,7 @@ function modelContextFromCodexInput(contextInput: CodexContextInput, source: str
 
 function unrecognizedCodexContext(source: string): ModelContext {
 	return {
-		status: "unavailable",
+		status: ModelContextStatus.Unavailable,
 		model: null,
 		reasoningLevel: null,
 		source,

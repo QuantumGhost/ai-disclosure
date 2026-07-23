@@ -1,6 +1,8 @@
 import {
 	type ModelContext,
 	type ModelContextResolver,
+	ModelContextStatus,
+	NO_MODEL_CONTEXT_SOURCE,
 	parseCodexContext,
 	parseCodexContextJson,
 } from "../model_context/model_context.ts";
@@ -10,7 +12,7 @@ const CODEX_MODEL_CONTEXT_FILE_ENV_NAME = "CODEX_MODEL_CONTEXT_FILE";
 const CODEX_MODEL_ENV_NAME = "CODEX_MODEL";
 const CODEX_REASONING_LEVEL_ENV_NAME = "CODEX_REASONING_LEVEL";
 
-export type ModelContextProviderOptions = {
+type ModelContextProviderOptions = {
 	contextFile?: string;
 	env?: Record<string, string | undefined>;
 };
@@ -43,10 +45,10 @@ export async function getCodingAgentModelContext(
 	}
 
 	return {
-		status: "unavailable",
+		status: ModelContextStatus.Unavailable,
 		model: null,
 		reasoningLevel: null,
-		source: "none",
+		source: NO_MODEL_CONTEXT_SOURCE,
 		reason: "No supported Codex model context source was available.",
 	};
 }

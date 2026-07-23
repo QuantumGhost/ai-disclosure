@@ -1,5 +1,7 @@
 import { assertEquals, assertObjectMatch } from "@std/assert";
 
+import { CODEX_TURN_METADATA_SOURCE } from "../mcp/protocol.ts";
+import { ModelContextStatus, NO_MODEL_CONTEXT_SOURCE } from "../model_context/model_context.ts";
 import { createLocalModelContextResolver, getCodingAgentModelContext } from "./_model_context.ts";
 
 Deno.test("getCodingAgentModelContext reads Codex environment variables", async () => {
@@ -11,7 +13,7 @@ Deno.test("getCodingAgentModelContext reads Codex environment variables", async 
 	});
 
 	assertEquals(context, {
-		status: "known",
+		status: ModelContextStatus.Known,
 		model: "gpt-5-codex",
 		reasoningLevel: "high",
 		source: "env:CODEX_MODEL",
@@ -29,7 +31,7 @@ Deno.test("getCodingAgentModelContext reads JSON environment context", async () 
 	});
 
 	assertObjectMatch(context, {
-		status: "known",
+		status: ModelContextStatus.Known,
 		model: "gpt-5-codex",
 		reasoningLevel: "minimal",
 		source: "env:CODEX_MODEL_CONTEXT",
@@ -40,10 +42,10 @@ Deno.test("getCodingAgentModelContext returns unavailable without context", asyn
 	const context = await getCodingAgentModelContext({ env: {} });
 
 	assertEquals(context, {
-		status: "unavailable",
+		status: ModelContextStatus.Unavailable,
 		model: null,
 		reasoningLevel: null,
-		source: "none",
+		source: NO_MODEL_CONTEXT_SOURCE,
 		reason: "No supported Codex model context source was available.",
 	});
 });
@@ -58,20 +60,20 @@ Deno.test("local resolver prefers request context before environment fallback", 
 
 	assertEquals(
 		await resolver.resolve({
-			status: "known",
+			status: ModelContextStatus.Known,
 			model: "request-model",
 			reasoningLevel: "high",
-			source: "request:x-codex-turn-metadata",
+			source: CODEX_TURN_METADATA_SOURCE,
 		}),
 		{
-			status: "known",
+			status: ModelContextStatus.Known,
 			model: "request-model",
 			reasoningLevel: "high",
-			source: "request:x-codex-turn-metadata",
+			source: CODEX_TURN_METADATA_SOURCE,
 		},
 	);
 	assertEquals(await resolver.resolve(undefined), {
-		status: "known",
+		status: ModelContextStatus.Known,
 		model: "fallback-model",
 		reasoningLevel: "low",
 		source: "env:CODEX_MODEL",

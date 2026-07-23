@@ -1,6 +1,6 @@
-import { type HostedRuntimeBindings, parseHostedRuntimeBindings } from "./_bindings.ts";
-import type { HostedRuntimeConfig } from "./_config.ts";
+import type { HostedRuntimeBindings } from "./_bindings.ts";
 import { createConfiguredHostedRequestHandler, type HostedRequestHandler } from "./_handler.ts";
+import { parseCloudflareHostedRuntimeConfig } from "./_runtime_config.ts";
 import { createJsonTelemetrySink, type TelemetrySink } from "./_telemetry.ts";
 
 export type CloudflareHostedEnvironment = HostedRuntimeBindings;
@@ -21,12 +21,6 @@ export type CloudflareWorker = {
 		executionContext: CloudflareExecutionContext,
 	): Promise<Response>;
 };
-
-export function parseCloudflareHostedRuntimeConfig(
-	environment: CloudflareHostedEnvironment,
-): HostedRuntimeConfig {
-	return parseHostedRuntimeBindings(environment);
-}
 
 export function createCloudflareWorker(options: CloudflareWorkerOptions = {}): CloudflareWorker {
 	let requestHandler: HostedRequestHandler | undefined;

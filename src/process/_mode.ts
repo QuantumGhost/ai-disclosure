@@ -1,6 +1,12 @@
-export type ProcessMode = "stdio" | "serve";
+import { z } from "zod";
 
-export const PROCESS_MODE_USAGE = "Usage: deno run [permissions] main.ts [stdio|serve]";
+export enum ProcessMode {
+	Stdio = "stdio",
+	Serve = "serve",
+}
+
+const ProcessModeSchema = z.nativeEnum(ProcessMode);
+const PROCESS_MODE_USAGE = "Usage: deno run [permissions] main.ts [stdio|serve]";
 
 export class ProcessModeUsageError extends Error {
 	constructor() {
@@ -11,15 +17,15 @@ export class ProcessModeUsageError extends Error {
 
 export function parseProcessMode(args: readonly string[]): ProcessMode {
 	if (args.length === 0) {
-		return "stdio";
+		return ProcessMode.Stdio;
 	}
 	if (args.length !== 1) {
 		throw new ProcessModeUsageError();
 	}
 
-	const mode = args[0];
-	if (mode === "stdio" || mode === "serve") {
-		return mode;
+	const mode = ProcessModeSchema.safeParse(args[0]);
+	if (mode.success) {
+		return mode.data;
 	}
 
 	throw new ProcessModeUsageError();

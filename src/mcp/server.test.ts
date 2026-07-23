@@ -2,22 +2,24 @@ import { assertEquals } from "@std/assert";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-import {
-	buildModelContextToolResponse,
-	createModelContextServer,
-	MODEL_CONTEXT_RESOURCE_URI,
-	MODEL_CONTEXT_TOOL_NAME,
-} from "./server.ts";
+import { buildModelContextToolResponse } from "./_tool_response.ts";
+import { createModelContextServer } from "./server.ts";
 import {
 	createHostedModelContextResolver,
 	type ModelContext,
 	ModelContextSchema,
+	ModelContextStatus,
 } from "../model_context/model_context.ts";
-import { CODEX_TURN_METADATA_SOURCE } from "./_request_metadata.ts";
+import {
+	CODEX_TURN_METADATA_KEY,
+	CODEX_TURN_METADATA_SOURCE,
+	MODEL_CONTEXT_RESOURCE_URI,
+	MODEL_CONTEXT_TOOL_NAME,
+} from "./protocol.ts";
 
 Deno.test("buildModelContextToolResponse preserves audit fields", () => {
 	const modelContext: ModelContext = {
-		status: "unknown",
+		status: ModelContextStatus.UnknownReasoning,
 		model: "gpt-5-codex",
 		reasoningLevel: null,
 		source: "env:CODEX_MODEL",
@@ -50,7 +52,7 @@ Deno.test("shared MCP application resolves request metadata through the tool con
 			name: MODEL_CONTEXT_TOOL_NAME,
 			arguments: {},
 			_meta: {
-				"x-codex-turn-metadata": {
+				[CODEX_TURN_METADATA_KEY]: {
 					model: "gpt-5.6-sol",
 					reasoning_effort: "high",
 				},
@@ -58,7 +60,7 @@ Deno.test("shared MCP application resolves request metadata through the tool con
 		});
 
 		assertEquals(response.structuredContent, {
-			status: "known",
+			status: ModelContextStatus.Known,
 			model: "gpt-5.6-sol",
 			reasoningLevel: "high",
 			source: CODEX_TURN_METADATA_SOURCE,
@@ -74,7 +76,7 @@ Deno.test("local MCP application retains the model-context resource", async () =
 		resolver: {
 			resolve(): Promise<ModelContext> {
 				return Promise.resolve({
-					status: "known",
+					status: ModelContextStatus.Known,
 					model: "local-model",
 					reasoningLevel: "medium",
 					source: "env:CODEX_MODEL",
@@ -92,7 +94,7 @@ Deno.test("local MCP application retains the model-context resource", async () =
 			arguments: {},
 		});
 		assertEquals(toolResponse.structuredContent, {
-			status: "known",
+			status: ModelContextStatus.Known,
 			model: "local-model",
 			reasoningLevel: "medium",
 			source: "env:CODEX_MODEL",
@@ -105,7 +107,7 @@ Deno.test("local MCP application retains the model-context resource", async () =
 
 		const response = await client.readResource({ uri: MODEL_CONTEXT_RESOURCE_URI });
 		assertEquals(ModelContextSchema.parse(JSON.parse(response.contents[0].text ?? "null")), {
-			status: "known",
+			status: ModelContextStatus.Known,
 			model: "local-model",
 			reasoningLevel: "medium",
 			source: "env:CODEX_MODEL",

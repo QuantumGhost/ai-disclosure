@@ -3,45 +3,21 @@ import type { RequestMeta } from "@modelcontextprotocol/sdk/types.js";
 
 import type { ModelContext, ModelContextResolver } from "../model_context/model_context.ts";
 import { parseCodexTurnMetadata } from "./_request_metadata.ts";
+import { buildModelContextToolResponse } from "./_tool_response.ts";
+import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "./protocol.ts";
 
-export const SERVER_NAME = "coding-agent-model-context";
-export const SERVER_VERSION = "0.1.0";
-export const MODEL_CONTEXT_TOOL_NAME = "get_coding_agent_model_context";
-export const MODEL_CONTEXT_RESOURCE_URI = "context://coding-agent/model";
-
-type ToolTextContent = {
-	type: "text";
-	text: string;
-};
-
-type ModelContextToolResponse = {
-	content: ToolTextContent[];
-	structuredContent: ModelContext;
-};
+const SERVER_NAME = "coding-agent-model-context";
+const SERVER_VERSION = "0.1.0";
 
 type ModelContextRequestExtra = {
 	_meta?: RequestMeta;
 	signal?: AbortSignal;
 };
 
-export type ModelContextServerOptions = {
+type ModelContextServerOptions = {
 	resolver: ModelContextResolver;
 	includeResource?: boolean;
 };
-
-export function buildModelContextToolResponse(
-	modelContext: ModelContext,
-): ModelContextToolResponse {
-	return {
-		content: [
-			{
-				type: "text",
-				text: JSON.stringify(modelContext, null, 2),
-			},
-		],
-		structuredContent: modelContext,
-	};
-}
 
 export function createModelContextServer(
 	options: ModelContextServerOptions,

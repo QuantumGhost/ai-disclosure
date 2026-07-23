@@ -2,8 +2,8 @@ import { assertEquals } from "@std/assert";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "../../src/mcp/server.ts";
-import { ModelContextSchema } from "../../src/model_context/model_context.ts";
+import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "../../src/mcp/protocol.ts";
+import { ModelContextSchema, ModelContextStatus } from "../../src/model_context/model_context.ts";
 
 const CLIENT_INFO = {
 	name: "ai-disclosure-stdio-integration-test",
@@ -20,7 +20,7 @@ Deno.test("stdio MCP server serves tool and resource through the root entry poin
 			arguments: {},
 		});
 		assertEquals(toolResponse.structuredContent, {
-			status: "known",
+			status: ModelContextStatus.Known,
 			model: "gpt-5-codex",
 			reasoningLevel: "high",
 			source: "env:CODEX_MODEL",
@@ -32,7 +32,7 @@ Deno.test("stdio MCP server serves tool and resource through the root entry poin
 		]);
 		const resourceResponse = await client.readResource({ uri: MODEL_CONTEXT_RESOURCE_URI });
 		assertEquals(ModelContextSchema.parse(JSON.parse(resourceResponse.contents[0].text ?? "null")), {
-			status: "known",
+			status: ModelContextStatus.Known,
 			model: "gpt-5-codex",
 			reasoningLevel: "high",
 			source: "env:CODEX_MODEL",
@@ -49,7 +49,7 @@ Deno.test("stdio MCP server reads JSON environment context without guessing reas
 			arguments: {},
 		});
 		assertEquals(response.structuredContent, {
-			status: "unknown",
+			status: ModelContextStatus.UnknownReasoning,
 			model: "json-environment-model",
 			reasoningLevel: null,
 			source: "env:CODEX_MODEL_CONTEXT",
@@ -65,7 +65,7 @@ Deno.test("stdio MCP server preserves unavailable fallback semantics", async () 
 			arguments: {},
 		});
 		assertEquals(response.structuredContent, {
-			status: "unavailable",
+			status: ModelContextStatus.Unavailable,
 			model: null,
 			reasoningLevel: null,
 			source: "none",
@@ -81,7 +81,7 @@ Deno.test("explicit stdio mode preserves the default startup contract", async ()
 			arguments: {},
 		});
 		assertEquals(response.structuredContent, {
-			status: "unavailable",
+			status: ModelContextStatus.Unavailable,
 			model: null,
 			reasoningLevel: null,
 			source: "none",
@@ -99,7 +99,7 @@ Deno.test("stdio MCP server sanitizes malformed JSON environment context", async
 			arguments: {},
 		});
 		assertEquals(response.structuredContent, {
-			status: "unavailable",
+			status: ModelContextStatus.Unavailable,
 			model: null,
 			reasoningLevel: null,
 			source: "env:CODEX_MODEL_CONTEXT",

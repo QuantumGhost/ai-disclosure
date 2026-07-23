@@ -20,6 +20,13 @@ export enum AuthMode {
 
 const AuthModeSchema = z.nativeEnum(AuthMode);
 
+export enum BooleanEnvironmentValue {
+	False = "false",
+	True = "true",
+}
+
+const BooleanEnvironmentValueSchema = z.nativeEnum(BooleanEnvironmentValue);
+
 const AllowedOriginsSchema = z.string().default("")
 	.transform((origins) => origins.split(",").map((origin) => origin.trim()).filter(Boolean))
 	.pipe(
@@ -38,7 +45,9 @@ const CommonHostedRuntimeConfigSchema = z.object({
 	allowedOrigins: AllowedOriginsSchema,
 	maxRequestBytes: z.coerce.number().int().min(1_024).max(1024 * 1024).default(DEFAULT_MAX_REQUEST_BYTES),
 	requestTimeoutMs: z.coerce.number().int().min(100).max(30_000).default(DEFAULT_REQUEST_TIMEOUT_MS),
-	telemetryEnabled: z.enum(["true", "false"]).default("true").transform((enabled) => enabled === "true"),
+	telemetryEnabled: BooleanEnvironmentValueSchema.default(BooleanEnvironmentValue.True).transform((enabled) =>
+		enabled === BooleanEnvironmentValue.True
+	),
 });
 
 const JwtIssuerSchema = z.string().min(1).refine(
@@ -74,8 +83,6 @@ const HostedRuntimeConfigSchema = z.object({
 );
 
 export type HostedRuntimeConfig = z.infer<typeof HostedRuntimeConfigSchema>;
-export type JwtHostedRuntimeConfig = z.infer<typeof JwtHostedRuntimeConfigSchema>;
-
 export function parseHostedRuntimeConfig(input: HostedRuntimeConfigInput): HostedRuntimeConfig {
 	return HostedRuntimeConfigSchema.parse(input);
 }

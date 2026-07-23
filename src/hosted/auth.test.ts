@@ -1,8 +1,8 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import { SignJWT } from "jose";
 
-import { AuthenticationRequiredError, createAuthenticationMiddleware } from "./_auth.ts";
-import { parseHostedRuntimeConfig } from "./_config.ts";
+import { AuthenticationRequiredError, createAuthenticationMiddleware, JwtAlgorithm } from "./_auth.ts";
+import { AuthMode, parseHostedRuntimeConfig } from "./_config.ts";
 
 const JWT_ISSUER = "https://issuer.example";
 const JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes";
@@ -10,7 +10,7 @@ const WRONG_JWT_SECRET = "wrong-jwt-secret-with-at-least-32-bytes";
 const JWT_SECRET_BYTES = new TextEncoder().encode(JWT_SECRET);
 
 Deno.test("none authentication middleware delegates without credentials", async () => {
-	const middleware = createAuthenticationMiddleware(parseHostedRuntimeConfig({ authMode: "none" }));
+	const middleware = createAuthenticationMiddleware(parseHostedRuntimeConfig({ authMode: AuthMode.None }));
 	const handler = middleware((_request) => Promise.resolve(new Response("accepted", { status: 202 })));
 
 	const response = await handler(
@@ -52,7 +52,7 @@ Deno.test("JWT authentication middleware rejects missing and malformed bearer cr
 
 Deno.test("JWT authentication middleware rejects non-HS256 algorithms", async () => {
 	const token = await createJwt({
-		algorithm: "HS384",
+		algorithm: JwtAlgorithm.Hs384,
 		issuer: JWT_ISSUER,
 		expiresAt: futureExpiration(),
 	});
@@ -89,7 +89,7 @@ Deno.test("JWT authentication middleware requires a future expiration", async ()
 
 function createJwtHandler(): (request: Request) => Promise<Response> {
 	const config = parseHostedRuntimeConfig({
-		authMode: "jwt",
+		authMode: AuthMode.Jwt,
 		jwtIssuer: JWT_ISSUER,
 		jwtSecret: JWT_SECRET,
 	});
@@ -104,7 +104,7 @@ function createRequest(token: string): Request {
 }
 
 type JwtFixtureOptions = {
-	algorithm?: "HS256" | "HS384";
+	algorithm?: JwtAlgorithm;
 	issuer: string;
 	expiresAt?: number;
 	secret?: string;
@@ -112,7 +112,7 @@ type JwtFixtureOptions = {
 };
 
 async function createJwt(options: JwtFixtureOptions): Promise<string> {
-	let token = new SignJWT({}).setProtectedHeader({ alg: options.algorithm ?? "HS256" })
+	let token = new SignJWT({}).setProtectedHeader({ alg: options.algorithm ?? JwtAlgorithm.Hs256 })
 		.setIssuer(options.issuer);
 	if (options.expiresAt !== undefined) {
 		token = token.setExpirationTime(options.expiresAt);

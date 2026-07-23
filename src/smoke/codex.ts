@@ -1,8 +1,11 @@
 import { z } from "zod";
+import { ModelContextStatus } from "../model_context/model_context.ts";
 import {
 	buildCodexSmokeArgs,
 	CODEX_SMOKE_SERVERS,
 	type CodexSmokeScenario,
+	CodexSmokeScenarioSchema,
+	CodexSmokeServer,
 	extractCodexSmokeResults,
 	rewriteCodexSmokeRequest,
 } from "./_codex.ts";
@@ -19,8 +22,6 @@ const SmokeConfigSchema = z.object({
 	codexBin: z.string().min(1).default("codex"),
 	timeoutMs: z.coerce.number().int().positive().default(120_000),
 });
-const ScenarioSchema = z.enum(["known", "unknown", "unavailable"]);
-
 if (import.meta.main) {
 	const config = SmokeConfigSchema.parse({
 		targetUrl: Deno.env.get("MCP_SMOKE_URL"),
@@ -154,7 +155,7 @@ async function proxyCodexRequest(request: Request, targetUrl: string): Promise<R
 
 function readScenario(requestUrl: string): CodexSmokeScenario | null {
 	const scenario = new URL(requestUrl).pathname.split("/").filter(Boolean)[0];
-	const parsed = ScenarioSchema.safeParse(scenario);
+	const parsed = CodexSmokeScenarioSchema.safeParse(scenario);
 	return parsed.success ? parsed.data : null;
 }
 
@@ -175,21 +176,27 @@ function assertCodexSmokeResults(
 	expectedModel: string,
 	expectedReasoningEffort: string,
 ): void {
-	const known = results.hosted_known;
+	const known = results[CodexSmokeServer.HostedKnown];
 	if (
-		known.status !== "known" || known.model !== expectedModel ||
+		known.status !== ModelContextStatus.Known || known.model !== expectedModel ||
 		known.reasoningLevel !== expectedReasoningEffort
 	) {
 		throw new Error("Codex known-context smoke result did not match the configured model and reasoning effort.");
 	}
 
-	const unknown = results.hosted_unknown;
-	if (unknown.status !== "unknown" || unknown.model !== expectedModel || unknown.reasoningLevel !== null) {
+	const unknown = results[CodexSmokeServer.HostedUnknown];
+	if (
+		unknown.status !== ModelContextStatus.UnknownReasoning || unknown.model !== expectedModel ||
+		unknown.reasoningLevel !== null
+	) {
 		throw new Error("Codex unknown-context smoke result did not preserve only the configured model.");
 	}
 
-	const unavailable = results.hosted_unavailable;
-	if (unavailable.status !== "unavailable" || unavailable.model !== null || unavailable.reasoningLevel !== null) {
+	const unavailable = results[CodexSmokeServer.HostedUnavailable];
+	if (
+		unavailable.status !== ModelContextStatus.Unavailable || unavailable.model !== null ||
+		unavailable.reasoningLevel !== null
+	) {
 		throw new Error("Codex unavailable-context smoke result unexpectedly retained model context.");
 	}
 }

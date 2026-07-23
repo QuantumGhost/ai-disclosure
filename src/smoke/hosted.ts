@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { CODEX_TURN_METADATA_KEY, MODEL_CONTEXT_TOOL_NAME } from "../mcp/protocol.ts";
+import { type ModelContext, ModelContextSchema, ModelContextStatus } from "../model_context/model_context.ts";
 
 const PROTOCOL_VERSION = "2025-06-18";
-const TOOL_NAME = "get_coding_agent_model_context";
 
 const SmokeConfigSchema = z.object({
 	url: z.string().url().refine((value) => {
@@ -14,14 +15,6 @@ const SmokeConfigSchema = z.object({
 	maxColdStartMs: z.coerce.number().positive().default(5_000),
 	maxInitializeP95Ms: z.coerce.number().positive().default(2_000),
 	maxToolCallP95Ms: z.coerce.number().positive().default(2_000),
-});
-
-const ModelContextSchema = z.object({
-	status: z.enum(["known", "unknown", "unavailable"]),
-	model: z.string().nullable(),
-	reasoningLevel: z.string().nullable(),
-	source: z.string(),
-	reason: z.string().optional(),
 });
 
 const ToolResponseSchema = z.object({
@@ -99,7 +92,7 @@ for (let index = 0; index < config.iterations; index += 1) {
 		ToolResponseSchema,
 	);
 	const toolContext = toolMeasurement.body.result.structuredContent;
-	if (toolContext.status !== "known") {
+	if (toolContext.status !== ModelContextStatus.Known) {
 		throw new Error(`Expected known context during latency sampling, received ${toolContext.status}.`);
 	}
 	toolCallLatencies.push(toolMeasurement.latencyMs);
@@ -131,9 +124,9 @@ const report = {
 	initializeMs: initializeMetrics,
 	toolCallMs: toolCallMetrics,
 	scenarios: {
-		known: knownContext.status,
-		unknown: unknownContext.status,
-		unavailable: unavailableContext.status,
+		[ModelContextStatus.Known]: knownContext.status,
+		[ModelContextStatus.UnknownReasoning]: unknownContext.status,
+		[ModelContextStatus.Unavailable]: unavailableContext.status,
 		concurrentIsolation,
 	},
 	thresholds,
@@ -156,7 +149,7 @@ async function verifyHealth(): Promise<void> {
 	}
 }
 
-async function callTool(metadata?: CodexTurnMetadata): Promise<z.infer<typeof ModelContextSchema>> {
+async function callTool(metadata?: CodexTurnMetadata): Promise<ModelContext> {
 	const response = await sendMcpRequest(createToolCall(nextRequestId++, metadata), ToolResponseSchema);
 	return response.result.structuredContent;
 }
@@ -175,10 +168,10 @@ async function verifyConcurrentIsolation(): Promise<boolean> {
 	return contexts.every((context, index) => context.model === expectedModels[index]);
 }
 
-async function measureRequest<TOutput>(
+async function measureRequest<TSchema extends z.ZodTypeAny>(
 	body: McpRequest,
-	responseSchema: z.ZodType<TOutput>,
-): Promise<{ body: TOutput; latencyMs: number }> {
+	responseSchema: TSchema,
+): Promise<{ body: z.output<TSchema>; latencyMs: number }> {
 	const startedAt = performance.now();
 	const responseBody = await sendMcpRequest(body, responseSchema);
 	return {
@@ -187,10 +180,10 @@ async function measureRequest<TOutput>(
 	};
 }
 
-async function sendMcpRequest<TOutput>(
+async function sendMcpRequest<TSchema extends z.ZodTypeAny>(
 	body: McpRequest,
-	responseSchema: z.ZodType<TOutput>,
-): Promise<TOutput> {
+	responseSchema: TSchema,
+): Promise<z.output<TSchema>> {
 	const response = await fetch(config.url, {
 		method: "POST",
 		headers: createRequestHeaders(),
@@ -239,9 +232,9 @@ function createToolCall(id: number, metadata?: CodexTurnMetadata): ToolCallReque
 		id,
 		method: "tools/call",
 		params: {
-			name: TOOL_NAME,
+			name: MODEL_CONTEXT_TOOL_NAME,
 			arguments: {},
-			_meta: metadata === undefined ? {} : { "x-codex-turn-metadata": metadata },
+			_meta: metadata === undefined ? {} : { [CODEX_TURN_METADATA_KEY]: metadata },
 		},
 	};
 }

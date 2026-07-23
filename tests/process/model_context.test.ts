@@ -1,5 +1,6 @@
 import { assertEquals } from "@std/assert";
 
+import { ModelContextStatus } from "../../src/model_context/model_context.ts";
 import { getCodingAgentModelContext } from "../../src/process/_model_context.ts";
 
 Deno.test("getCodingAgentModelContext prefers JSON file context over environment context", async () => {
@@ -31,7 +32,7 @@ Deno.test("getCodingAgentModelContext prefers JSON file context over environment
 		});
 
 		assertEquals(context, {
-			status: "known",
+			status: ModelContextStatus.Known,
 			model: "gpt-5-codex-from-file",
 			reasoningLevel: "medium",
 			source: `json-file:${contextFile}`,
@@ -72,7 +73,7 @@ Deno.test("getCodingAgentModelContext reads configured JSON file path from envir
 		});
 
 		assertEquals(context, {
-			status: "known",
+			status: ModelContextStatus.Known,
 			model: "gpt-5-codex-from-env-file",
 			reasoningLevel: "high",
 			source: `json-file:${contextFile}`,
@@ -93,7 +94,7 @@ Deno.test("getCodingAgentModelContext preserves unknown reasoning for file conte
 		await Deno.writeTextFile(contextFile, JSON.stringify({ model: "file-model-without-reasoning" }));
 
 		assertEquals(await getCodingAgentModelContext({ contextFile, env: {} }), {
-			status: "unknown",
+			status: ModelContextStatus.UnknownReasoning,
 			model: "file-model-without-reasoning",
 			reasoningLevel: null,
 			source: `json-file:${contextFile}`,
@@ -115,7 +116,7 @@ Deno.test("getCodingAgentModelContext sanitizes malformed JSON file context", as
 		await Deno.writeTextFile(contextFile, "{malformed-json");
 
 		assertEquals(await getCodingAgentModelContext({ contextFile, env: {} }), {
-			status: "unavailable",
+			status: ModelContextStatus.Unavailable,
 			model: null,
 			reasoningLevel: null,
 			source: `json-file:${contextFile}`,

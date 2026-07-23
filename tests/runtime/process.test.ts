@@ -2,7 +2,12 @@ import { assertEquals, assertStringIncludes } from "@std/assert";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
-import { ModelContextSchema } from "../../src/model_context/model_context.ts";
+import {
+	CODEX_TURN_METADATA_KEY,
+	CODEX_TURN_METADATA_SOURCE,
+	MODEL_CONTEXT_TOOL_NAME,
+} from "../../src/mcp/protocol.ts";
+import { ModelContextSchema, ModelContextStatus } from "../../src/model_context/model_context.ts";
 
 type JsonPrimitive = boolean | number | string | null;
 type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;
@@ -41,9 +46,9 @@ const HostedSmokeReportSchema = z.object({
 		p95: z.number(),
 	}),
 	scenarios: z.object({
-		known: z.literal("known"),
-		unknown: z.literal("unknown"),
-		unavailable: z.literal("unavailable"),
+		[ModelContextStatus.Known]: z.literal(ModelContextStatus.Known),
+		[ModelContextStatus.UnknownReasoning]: z.literal(ModelContextStatus.UnknownReasoning),
+		[ModelContextStatus.Unavailable]: z.literal(ModelContextStatus.Unavailable),
 		concurrentIsolation: z.boolean(),
 	}),
 });
@@ -77,15 +82,15 @@ Deno.test("self-hosted Deno entry point serves MCP and shuts down gracefully", a
 
 		assertEquals(responses.map((response) => response.status), [200, 200, 200, 200]);
 		assertEquals(bodies.map((body) => body.result.structuredContent.status), [
-			"known",
-			"unknown",
-			"unavailable",
-			"unavailable",
+			ModelContextStatus.Known,
+			ModelContextStatus.UnknownReasoning,
+			ModelContextStatus.Unavailable,
+			ModelContextStatus.Unavailable,
 		]);
 		assertEquals(bodies[0].result.structuredContent.model, "self-hosted-test-model");
 		assertEquals(bodies[1].result.structuredContent.reasoningLevel, null);
 		assertEquals(bodies[2].result.structuredContent.source, "none");
-		assertEquals(bodies[3].result.structuredContent.source, "request:x-codex-turn-metadata");
+		assertEquals(bodies[3].result.structuredContent.source, CODEX_TURN_METADATA_SOURCE);
 	});
 });
 
@@ -215,9 +220,9 @@ Deno.test("hosted smoke runner verifies protocol scenarios and reports latency p
 
 		const report = HostedSmokeReportSchema.parse(JSON.parse(new TextDecoder().decode(output.stdout)));
 		assertEquals(report.scenarios, {
-			known: "known",
-			unknown: "unknown",
-			unavailable: "unavailable",
+			[ModelContextStatus.Known]: ModelContextStatus.Known,
+			[ModelContextStatus.UnknownReasoning]: ModelContextStatus.UnknownReasoning,
+			[ModelContextStatus.Unavailable]: ModelContextStatus.Unavailable,
 			concurrentIsolation: true,
 		});
 		assertEquals(report.samples, 3);
@@ -281,14 +286,14 @@ async function withHostedServer(
 function createToolCall(id: number, metadata?: JsonValue) {
 	const requestMetadata: JsonObject = {};
 	if (metadata !== undefined) {
-		requestMetadata["x-codex-turn-metadata"] = metadata;
+		requestMetadata[CODEX_TURN_METADATA_KEY] = metadata;
 	}
 	return {
 		jsonrpc: "2.0",
 		id,
 		method: "tools/call",
 		params: {
-			name: "get_coding_agent_model_context",
+			name: MODEL_CONTEXT_TOOL_NAME,
 			arguments: {},
 			_meta: requestMetadata,
 		},

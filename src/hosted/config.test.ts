@@ -2,6 +2,7 @@ import { assertEquals, assertThrows } from "@std/assert";
 
 import {
 	AuthMode,
+	BooleanEnvironmentValue,
 	DEFAULT_MAX_REQUEST_BYTES,
 	DEFAULT_REQUEST_TIMEOUT_MS,
 	parseHostedRuntimeConfig,
@@ -36,7 +37,7 @@ Deno.test("parseHostedRuntimeConfig normalizes explicit JWT configuration", () =
 		allowedOrigins: "https://example.com, https://admin.example.com:8443/path",
 		maxRequestBytes: "32768",
 		requestTimeoutMs: "2500",
-		telemetryEnabled: "false",
+		telemetryEnabled: BooleanEnvironmentValue.False,
 	};
 
 	assertEquals(parseHostedRuntimeConfig(input), {

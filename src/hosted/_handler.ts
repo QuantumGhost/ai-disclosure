@@ -1,5 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 
 import {
 	createHostedModelContextResolver,
@@ -13,41 +14,46 @@ import {
 	AuthenticationRequiredError,
 	createAuthenticationMiddleware,
 } from "./_auth.ts";
-import { type HostedTelemetryEvent, type HostedTelemetryOutcome, type TelemetrySink } from "./_telemetry.ts";
+import {
+	type HostedTelemetryEvent,
+	HostedTelemetryMethod,
+	HostedTelemetryOutcome,
+	type TelemetrySink,
+} from "./_telemetry.ts";
 import type { HostedRuntimeConfig } from "./_config.ts";
 
 export const MCP_PATH = "/mcp";
 export const HEALTH_PATH = "/healthz";
 export const READINESS_PATH = "/readyz";
 
-const SUPPORTED_TELEMETRY_METHODS = new Set([
-	"initialize",
-	"notifications/initialized",
-	"tools/list",
-	"tools/call",
-]);
+export enum HostedProbeStatus {
+	Ok = "ok",
+	Ready = "ready",
+}
+
+const HostedTelemetryMethodSchema = z.nativeEnum(HostedTelemetryMethod);
 const McpRequestBodySchema = JSONRPCMessageSchema.or(JSONRPCMessageSchema.array());
 
 type McpRequestBody = JSONRPCMessage | JSONRPCMessage[];
 
-export type HostedRequestHandlerOptions = {
+type HostedRequestHandlerOptions = {
 	authenticationMiddleware: AuthenticationMiddleware;
 	config: HostedRuntimeConfig;
 	resolver?: ModelContextResolver;
 	telemetry?: TelemetrySink;
 };
 
-export type ConfiguredHostedRequestHandlerOptions = Omit<HostedRequestHandlerOptions, "authenticationMiddleware">;
+type ConfiguredHostedRequestHandlerOptions = Omit<HostedRequestHandlerOptions, "authenticationMiddleware">;
 
 export type HostedRequestHandler = (request: Request) => Promise<Response>;
 
 type ParsedMcpRequest = {
 	body: McpRequestBody;
-	method: string;
+	method: HostedTelemetryMethod;
 };
 
 type JsonResponseBody =
-	| { status: "ok" | "ready" }
+	| { status: HostedProbeStatus }
 	| {
 		jsonrpc: "2.0";
 		error: {
@@ -60,7 +66,7 @@ type JsonResponseBody =
 type HandlerResult = {
 	response: Response;
 	outcome: HostedTelemetryOutcome;
-	method: string;
+	method: HostedTelemetryMethod;
 	availability?: ModelContextStatus;
 };
 
@@ -89,11 +95,11 @@ export function createHostedRequestHandler(options: HostedRequestHandlerOptions)
 		const requestUrl = new URL(request.url);
 
 		if (request.method === "GET" && requestUrl.pathname === HEALTH_PATH) {
-			return jsonResponse({ status: "ok" });
+			return jsonResponse({ status: HostedProbeStatus.Ok });
 		}
 
 		if (request.method === "GET" && requestUrl.pathname === READINESS_PATH) {
-			return jsonResponse({ status: "ready" });
+			return jsonResponse({ status: HostedProbeStatus.Ready });
 		}
 
 		if (requestUrl.pathname !== MCP_PATH) {
@@ -138,8 +144,8 @@ async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 		if (!origin.allowed) {
 			handlerResult = {
 				response: jsonErrorResponse(403, "Origin is not allowed."),
-				outcome: "forbidden_origin",
-				method: "unknown",
+				outcome: HostedTelemetryOutcome.ForbiddenOrigin,
+				method: HostedTelemetryMethod.Unknown,
 			};
 		} else {
 			allowedOrigin = origin.value;
@@ -152,28 +158,28 @@ async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 		if (timedOut) {
 			handlerResult = {
 				response: jsonErrorResponse(504, "Request execution timed out."),
-				outcome: "timed_out",
-				method: "unknown",
+				outcome: HostedTelemetryOutcome.TimedOut,
+				method: HostedTelemetryMethod.Unknown,
 			};
 		} else if (options.request.signal.aborted) {
 			handlerResult = {
 				response: jsonErrorResponse(499, "Client closed the request."),
-				outcome: "invalid_request",
-				method: "unknown",
+				outcome: HostedTelemetryOutcome.InvalidRequest,
+				method: HostedTelemetryMethod.Unknown,
 			};
 		} else if (error instanceof AuthenticationRequiredError) {
 			handlerResult = {
 				response: jsonErrorResponse(401, "Authentication required.", {
 					"www-authenticate": "Bearer",
 				}),
-				outcome: "unauthorized",
-				method: "unknown",
+				outcome: HostedTelemetryOutcome.Unauthorized,
+				method: HostedTelemetryMethod.Unknown,
 			};
 		} else if (error instanceof RequestBodyTooLargeError) {
 			handlerResult = {
 				response: jsonErrorResponse(413, "Request body is too large."),
-				outcome: "request_too_large",
-				method: "unknown",
+				outcome: HostedTelemetryOutcome.RequestTooLarge,
+				method: HostedTelemetryMethod.Unknown,
 			};
 		} else if (
 			error instanceof SyntaxError || error instanceof InvalidContentLengthError ||
@@ -181,14 +187,14 @@ async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 		) {
 			handlerResult = {
 				response: jsonErrorResponse(400, "Request body is not valid JSON."),
-				outcome: "invalid_request",
-				method: "unknown",
+				outcome: HostedTelemetryOutcome.InvalidRequest,
+				method: HostedTelemetryMethod.Unknown,
 			};
 		} else {
 			handlerResult = {
 				response: jsonErrorResponse(500, "Internal server error."),
-				outcome: "internal_error",
-				method: "unknown",
+				outcome: HostedTelemetryOutcome.InternalError,
+				method: HostedTelemetryMethod.Unknown,
 			};
 		}
 	} finally {
@@ -210,8 +216,8 @@ async function handleAuthenticatedMcpPost(options: HandleAuthenticatedMcpPostOpt
 	if (declaredLength !== null && declaredLength > options.config.maxRequestBytes) {
 		return {
 			response: jsonErrorResponse(413, "Request body is too large."),
-			outcome: "request_too_large",
-			method: "unknown",
+			outcome: HostedTelemetryOutcome.RequestTooLarge,
+			method: HostedTelemetryMethod.Unknown,
 		};
 	}
 
@@ -339,17 +345,19 @@ async function readMcpRequest(request: Request, maxRequestBytes: number): Promis
 	};
 }
 
-function readTelemetryMethod(body: McpRequestBody): string {
+function readTelemetryMethod(body: McpRequestBody): HostedTelemetryMethod {
 	if (Array.isArray(body) || !("method" in body)) {
-		return "unknown";
+		return HostedTelemetryMethod.Unknown;
 	}
 
-	const method = body.method;
-	return typeof method === "string" && SUPPORTED_TELEMETRY_METHODS.has(method) ? method : "unsupported";
+	const method = HostedTelemetryMethodSchema.safeParse(body.method);
+	return method.success ? method.data : HostedTelemetryMethod.Unsupported;
 }
 
 function classifyTransportOutcome(response: Response): HostedTelemetryOutcome {
-	return response.status >= 200 && response.status < 300 ? "accepted" : "invalid_request";
+	return response.status >= 200 && response.status < 300
+		? HostedTelemetryOutcome.Accepted
+		: HostedTelemetryOutcome.InvalidRequest;
 }
 
 function raceWithAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {

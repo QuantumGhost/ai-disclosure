@@ -3,11 +3,11 @@ import { createDenoHostedRequestHandler } from "../hosted/deno.ts";
 const DEFAULT_HOST = "0.0.0.0";
 const DEFAULT_PORT = 8000;
 
-export type HostedEnvironmentReader = {
+type HostedEnvironmentReader = {
 	get(name: string): string | undefined;
 };
 
-export type SelfHostedListenerConfig = {
+type SelfHostedListenerConfig = {
 	hostname: string;
 	port: number;
 };

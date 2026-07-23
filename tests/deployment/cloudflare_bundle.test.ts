@@ -21,6 +21,7 @@ Deno.test("Cloudflare bundle excludes process-only dependencies without nodejs_c
 		const bundleEnvironment = Deno.env.toObject();
 		delete bundleEnvironment.DENO_COVERAGE_DIR;
 		bundleEnvironment.CI = "true";
+		bundleEnvironment.WRANGLER_HIDE_BANNER = "true";
 		bundleEnvironment.WRANGLER_SEND_METRICS = "false";
 		const output = await new Deno.Command("deno", {
 			args: [
