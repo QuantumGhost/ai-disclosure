@@ -16,13 +16,15 @@ Cloudflare Workers runtime behavior.
 
 - Enforce the documented `_` package-private module convention through `deno task lint`.
 - Cover value imports, type-only imports, re-exports, TypeScript import types, and literal dynamic imports.
-- Allow package-local production code and colocated tests to import their own private modules.
+- Allow package-local production code and unit tests to import their own private modules.
+- Exclude integration test modules from package-private import enforcement in this change.
 - Prevent package-private modules from becoming public through cross-package imports or re-exports.
 - Test the rule with in-memory fixtures through `Deno.lint.runPlugin`.
 
 **Non-Goals:**
 
 - Define or enforce an allowed dependency matrix between public packages.
+- Determine which package or packages an integration test directly tests.
 - Detect circular, transitive, unused, or entrypoint-unreachable dependencies.
 - Resolve internal aliases through the Deno import map or inspect non-literal dynamic imports.
 - Rename current modules, reorganize packages, or change application runtime behavior.
@@ -50,14 +52,15 @@ Cloudflare Workers runtime behavior.
    `src/hosted/auth/_claims.ts` is private to `src/hosted/auth/`. It avoids a global package registry and makes nested
    boundaries stricter without introducing a dependency matrix.
 
-3. Make test access follow the same ownership rule.
+3. Exclude integration tests until their dependency relationships are explicit.
 
-   Unit and integration tests located within the owning package may import its private modules. Integration tests do
-   not receive a blanket bypass for unrelated packages; a test that needs private access must be colocated within the
-   package it directly tests. Cross-package integration behavior must use public modules.
+   Unit tests follow the same lexical ownership rule as production code. Files ending in `.integration_test.ts` are
+   excluded from this lint rule because integration tests may need to import private modules from components they
+   directly exercise, and a syntax-local rule cannot determine that relationship from the importer path alone.
 
-   An explicit test exception table was rejected because it would duplicate package ownership knowledge and create a
-   growing allowlist.
+   Inferring the tested package from colocation was rejected because an integration test may intentionally span
+   multiple packages. An explicit test-to-package allowlist was also rejected because package dependency policy is
+   deferred to a separate change. That future policy can replace this broad exemption with enforceable relationships.
 
 4. Check every syntax that can expose a statically known private module.
 
@@ -92,6 +95,8 @@ Cloudflare Workers runtime behavior.
   for repository-owned modules; add resolved-graph enforcement only if aliases are introduced.
 - [Non-literal dynamic imports can bypass syntax-local target inspection] -> Keep them outside the current scope and
   add a dedicated rule if runtime-selected local modules become necessary.
+- [Integration tests can temporarily import unrelated private modules] -> Keep the exemption explicit and replace it
+  when a separate change defines enforceable package and test dependency relationships.
 - [Renaming a file with `_` immediately tightens its accessible scope] -> Report a direct lint diagnostic and require
   callers to use the package's public interface.
 - [The Deno lint plugin API is experimental] -> Keep the rule small and cover every supported syntax with
@@ -101,7 +106,7 @@ Cloudflare Workers runtime behavior.
 
 1. Add cross-platform path support for the lint plugin and implement private-module path classification.
 2. Add the rule and focused in-memory fixtures for imports, type imports, re-exports, import types, dynamic imports,
-   nested ownership, and colocated tests.
+   nested ownership, unit-test ownership, and integration-test exclusion.
 3. Enable the rule in `deno.jsonc` and correct any existing violations without changing public runtime behavior.
 4. Run the repository formatting, lint, type-checking, unit-test, integration-test, and coverage workflows.
 
