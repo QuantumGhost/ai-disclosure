@@ -23,6 +23,8 @@ Deno.test("Cloudflare bundle excludes process-only dependencies without nodejs_c
 				"-A",
 				"npm:wrangler@^4.33.2",
 				"deploy",
+				"--name",
+				"example-worker",
 				"--dry-run",
 				"--outdir",
 				bundleDirectory,

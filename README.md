@@ -137,15 +137,19 @@ variables with the same names. Keep environment files containing runtime values 
 
 ### Cloudflare Workers
 
-Provision the bearer token as a Workers secret, then deploy the committed Worker configuration:
+Configure the Worker target, provision the bearer token as a Workers secret, then deploy the committed Worker
+configuration:
 
 ```bash
+export CLOUDFLARE_WORKER_NAME=example-worker
 deno run --node-modules-dir=auto -A npm:wrangler@^4.33.2 \
-	secret put MCP_AUTH_TOKEN --config wrangler.jsonc
+	secret put MCP_AUTH_TOKEN --name "$CLOUDFLARE_WORKER_NAME" --config wrangler.jsonc
 deno task deploy:cloudflare
 ```
 
-Non-secret defaults live in `wrangler.jsonc`. The deploy task intentionally materializes npm dependencies with
+The deployment task requires `CLOUDFLARE_WORKER_NAME`, `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`. The
+hosted deployment workflow reads the Worker name from a repository variable with the same name. Non-secret runtime
+defaults live in `wrangler.jsonc`. The deploy task intentionally materializes npm dependencies with
 `--node-modules-dir=auto` so Wrangler can bundle modules referenced through the Deno import map.
 
 ### Self-hosted Deno

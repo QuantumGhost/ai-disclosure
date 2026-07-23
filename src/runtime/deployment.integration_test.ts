@@ -19,13 +19,13 @@ Deno.test("deployment manifests use only the process and serverless entrypoints 
 	assertStringIncludes(denoConfig, '"runtime": {\n\t\t\t"entrypoint": "serverless.ts"\n\t\t}');
 	assertStringIncludes(
 		denoConfig,
-		'"deploy:cloudflare": "deno run --node-modules-dir=auto -A npm:wrangler@^4.33.2 deploy --config wrangler.jsonc"',
+		'"deploy:cloudflare": "deno run --allow-env=CLOUDFLARE_WORKER_NAME --allow-run=deno src/deploy/cloudflare_command.ts"',
 	);
 	assertStringIncludes(
 		denoConfig,
 		'"smoke:codex": "deno run --allow-env --allow-net --allow-run=codex --allow-read=temp/codex src/smoke/codex.ts"',
 	);
-	assertEquals(wranglerConfig.name, "ai-disclosure-mcp");
+	assertEquals("name" in wranglerConfig, false);
 	assertEquals(wranglerConfig.main, "serverless.ts");
 	assertEquals(wranglerConfig.workers_dev, true);
 	assertStringIncludes(dockerfile, 'CMD ["deno", "run", "--allow-env", "--allow-net", "main.ts", "serve"]');
@@ -39,6 +39,7 @@ Deno.test("deployment manifests use only the process and serverless entrypoints 
 	assertStringIncludes(workflow, "DENO_DEPLOY_ORG: ${{ vars.DENO_DEPLOY_ORG }}");
 	assertStringIncludes(workflow, "DENO_DEPLOY_APP: ${{ vars.DENO_DEPLOY_APP }}");
 	assertStringIncludes(workflow, "deno task deploy:cloudflare");
+	assertStringIncludes(workflow, "CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}");
 
 	const rootTypeScriptFiles = [];
 	for await (const entry of Deno.readDir(".")) {

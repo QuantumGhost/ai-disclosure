@@ -1,5 +1,4 @@
 {
-	"name": "ai-disclosure-mcp",
 	"main": "serverless.ts",
 	"compatibility_date": "2026-07-23",
 	"workers_dev": true,
