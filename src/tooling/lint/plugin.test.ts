@@ -166,6 +166,61 @@ Deno.test("private imports stay within the owning directory tree", () => {
 	);
 });
 
+Deno.test("public package modules cannot re-export private modules", () => {
+	const filename = join(REPOSITORY_ROOT, "src", "hosted", "deno.ts");
+
+	assertEquals(
+		privateImportDiagnostics(
+			'export { authenticate } from "./_auth.ts";',
+			filename,
+		).map((diagnostic) => diagnostic.id),
+		[PRIVATE_IMPORT_RULE_ID],
+	);
+	assertEquals(
+		privateImportDiagnostics(
+			'export * from "./_auth.ts";',
+			filename,
+		).map((diagnostic) => diagnostic.id),
+		[PRIVATE_IMPORT_RULE_ID],
+	);
+});
+
+Deno.test("private package modules can re-export private modules", () => {
+	assertEquals(
+		privateImportDiagnostics(
+			[
+				'export { authenticate } from "./_auth.ts";',
+				'export * from "./_auth.ts";',
+			].join("\n"),
+			join(REPOSITORY_ROOT, "src", "hosted", "_mod.ts"),
+		),
+		[],
+	);
+});
+
+Deno.test("percent-encoded private module paths are enforced", () => {
+	assertEquals(
+		privateImportDiagnostics(
+			'import { authenticate } from "../hosted/%5Fauth.ts";',
+			join(REPOSITORY_ROOT, "src", "process", "main.ts"),
+		).map((diagnostic) => diagnostic.id),
+		[PRIVATE_IMPORT_RULE_ID],
+	);
+});
+
+Deno.test("query and hash text cannot manufacture private module paths", () => {
+	assertEquals(
+		privateImportDiagnostics(
+			[
+				'import queried from "../hosted/public.ts?redirect=../_auth.ts";',
+				'import hashed from "../hosted/public.ts#fragment/../_auth.ts";',
+			].join("\n"),
+			join(REPOSITORY_ROOT, "src", "process", "main.ts"),
+		),
+		[],
+	);
+});
+
 Deno.test("private boundaries cover static imports, re-exports, and literal dynamic imports", () => {
 	const diagnostics = privateImportDiagnostics(
 		[

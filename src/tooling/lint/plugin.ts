@@ -1,4 +1,14 @@
-import { basename, dirname, fromFileUrl, isAbsolute, join, relative, resolve, SEPARATOR } from "@std/path";
+import {
+	basename,
+	dirname,
+	fromFileUrl,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	SEPARATOR,
+	toFileUrl,
+} from "@std/path";
 
 const SCHEMA_METHODS = new Set(["parse", "safeParse"]);
 const REPOSITORY_ROOT = fromFileUrl(new URL("../../../", import.meta.url));
@@ -13,6 +23,11 @@ const TYPE_SAFETY_RULES = new Set([
 	"ai-disclosure/require-validated-json",
 	"ai-disclosure/no-type-safety-ignore",
 ]);
+
+enum PrivateModuleReferenceKind {
+	Import = "import",
+	ReExport = "re-export",
+}
 
 const noObjectTypeRule: Deno.lint.Rule = {
 	create(context) {
@@ -34,18 +49,37 @@ const noCrossPackagePrivateImportRule: Deno.lint.Rule = {
 		if (isWithinDirectory(INTEGRATION_TESTS_DIRECTORY, importerPath)) {
 			return {};
 		}
+		const importerUrl = toFileUrl(importerPath);
 
 		return {
 			ImportDeclaration(node) {
-				reportCrossPackagePrivateImport(context, importerPath, node.source);
+				reportPrivateModuleReference(
+					context,
+					importerPath,
+					importerUrl,
+					node.source,
+					PrivateModuleReferenceKind.Import,
+				);
 			},
 			ExportNamedDeclaration(node) {
 				if (node.source !== null) {
-					reportCrossPackagePrivateImport(context, importerPath, node.source);
+					reportPrivateModuleReference(
+						context,
+						importerPath,
+						importerUrl,
+						node.source,
+						PrivateModuleReferenceKind.ReExport,
+					);
 				}
 			},
 			ExportAllDeclaration(node) {
-				reportCrossPackagePrivateImport(context, importerPath, node.source);
+				reportPrivateModuleReference(
+					context,
+					importerPath,
+					importerUrl,
+					node.source,
+					PrivateModuleReferenceKind.ReExport,
+				);
 			},
 			TSImportType(node) {
 				if (
@@ -53,12 +87,24 @@ const noCrossPackagePrivateImportRule: Deno.lint.Rule = {
 					node.argument.literal.type === "Literal" &&
 					typeof node.argument.literal.value === "string"
 				) {
-					reportCrossPackagePrivateImport(context, importerPath, node.argument.literal);
+					reportPrivateModuleReference(
+						context,
+						importerPath,
+						importerUrl,
+						node.argument.literal,
+						PrivateModuleReferenceKind.Import,
+					);
 				}
 			},
 			ImportExpression(node) {
 				if (node.source.type === "Literal" && typeof node.source.value === "string") {
-					reportCrossPackagePrivateImport(context, importerPath, node.source);
+					reportPrivateModuleReference(
+						context,
+						importerPath,
+						importerUrl,
+						node.source,
+						PrivateModuleReferenceKind.Import,
+					);
 				}
 			},
 		};
@@ -181,25 +227,45 @@ function isConstAssertion(node: Deno.lint.TSAsExpression): boolean {
 		node.typeAnnotation.typeName.name === "const";
 }
 
-function reportCrossPackagePrivateImport(
+function reportPrivateModuleReference(
 	context: Deno.lint.RuleContext,
 	importerPath: string,
+	importerUrl: URL,
 	source: Deno.lint.StringLiteral,
+	referenceKind: PrivateModuleReferenceKind,
 ): void {
 	if (!isRelativeModuleSpecifier(source.value)) {
 		return;
 	}
 
-	const privateTarget = resolve(dirname(importerPath), source.value);
+	const privateTarget = resolve(fromFileUrl(new URL(source.value, importerUrl)));
 	if (!basename(privateTarget).startsWith("_")) {
 		return;
 	}
 
 	const owningDirectory = dirname(privateTarget);
-	if (isWithinDirectory(owningDirectory, importerPath)) {
+	if (!isWithinDirectory(owningDirectory, importerPath)) {
+		reportCrossPackagePrivateImport(context, source, privateTarget, owningDirectory);
+		return;
+	}
+	if (referenceKind === PrivateModuleReferenceKind.Import || basename(importerPath).startsWith("_")) {
 		return;
 	}
 
+	context.report({
+		node: source,
+		message: `Private module "${privateTarget}" cannot be re-exported by public module "${importerPath}".`,
+		hint:
+			"Keep the re-export in an underscore-prefixed private module or expose an intentional public declaration.",
+	});
+}
+
+function reportCrossPackagePrivateImport(
+	context: Deno.lint.RuleContext,
+	source: Deno.lint.StringLiteral,
+	privateTarget: string,
+	owningDirectory: string,
+): void {
 	context.report({
 		node: source,
 		message: `Private module "${privateTarget}" belongs to "${owningDirectory}".`,
