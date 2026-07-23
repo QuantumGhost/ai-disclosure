@@ -1,6 +1,6 @@
 import { assertEquals, assertThrows } from "@std/assert";
 
-import { parseProcessMode, ProcessModeUsageError } from "./process_mode.ts";
+import { parseProcessMode, ProcessModeUsageError } from "./_mode.ts";
 
 Deno.test("process mode defaults to stdio and accepts each explicit mode", () => {
 	assertEquals(parseProcessMode([]), "stdio");

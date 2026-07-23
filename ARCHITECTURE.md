@@ -18,6 +18,37 @@ All other implementation, adapter, test, and smoke-utility TypeScript files live
 inventory exact makes the supported startup contract visible without treating internal modules as public
 entrypoints.
 
+## Source package ownership
+
+Source packages own distinct design knowledge and expose only the entry modules required by another package or a
+root/tooling entrypoint. Production modules whose filenames begin with `_` are private to their package. Colocated
+unit tests and a source-mirrored integration test may import the private modules of the single package they test;
+cross-cutting tests use public package modules or the root runtime entrypoints.
+
+| Package              | Public entry modules                       | Responsibility                                                                                       |
+| -------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `src/model_context/` | `model_context.ts`                         | Portable model-context states, schemas, normalization, and resolver contracts                        |
+| `src/mcp/`           | `server.ts`                                | Portable MCP tool/resource composition and request-metadata projection                               |
+| `src/hosted/`        | `deno.ts`, `cloudflare.ts`                 | Hosted HTTP policy plus separate Deno and Cloudflare delivery graphs                                 |
+| `src/process/`       | `main.ts`                                  | Deno process-mode selection, local context fallback, stdio, listener, signal, and lifecycle adapters |
+| `src/deploy/`        | `deno_command.ts`, `cloudflare_command.ts` | Deployment command entrypoints and private argument builders                                         |
+| `src/smoke/`         | `hosted.ts`, `codex.ts`                    | Hosted and Codex smoke command entrypoints and private smoke support                                 |
+| `src/tooling/lint/`  | `plugin.ts`                                | Repository-local lint rules and fixtures                                                             |
+
+Runtime dependencies flow from portable policy toward concrete adapters:
+
+```text
+model_context <- mcp <- hosted <- process
+                     ^        ^
+                     |        |
+                 root entrypoints
+```
+
+`model_context` has no repository package dependency. `mcp` may depend on `model_context`; `hosted` may depend on
+`mcp` and `model_context`; and `process` may depend on all three lower-level runtime packages. Deployment, smoke,
+and lint tooling may consume public runtime interfaces, but runtime packages never depend on tooling. A
+cross-package production import must target one of the public entry modules listed above.
+
 ## System boundaries
 
 ```mermaid
@@ -38,19 +69,20 @@ and how that context appears in disclosure text.
 
 ## Transport-neutral application boundary
 
-`src/context.ts` owns validation, normalization, and source precedence. It exposes a request-oriented
-`ModelContextResolver` and returns `known`, `unknown`, or `unavailable` without guessing missing fields.
+`src/model_context/model_context.ts` owns portable validation, normalization, states, and the request-oriented
+`ModelContextResolver` contract. It returns `known`, `unknown`, or `unavailable` without guessing missing fields.
+`src/mcp/_request_metadata.ts` projects Codex request metadata into that portable model.
 
-`src/server.ts` owns MCP tool registration and response construction. It depends on a resolver and does not import
-stdio, HTTP, platform bindings, or process lifecycle APIs. Resource registration is configurable because the local
-resource has a different context contract from hosted tool calls.
+`src/mcp/server.ts` owns MCP tool registration and response construction. It requires an explicit resolver and does
+not import stdio, HTTP, platform bindings, or process lifecycle APIs. Resource registration is configurable because
+the local resource has a different context contract from hosted tool calls.
 
 Concrete transport modules compose this shared application:
 
-- `src/stdio.ts` creates the shared server with the local resolver and resource enabled, then connects
+- `src/process/_stdio.ts` creates the shared server with the local resolver and resource enabled, then connects
   `StdioServerTransport`.
-- `src/hosted/handler.ts` creates the shared server with the hosted resolver and resource disabled, then connects a
-  fresh `WebStandardStreamableHTTPServerTransport` for each POST.
+- `src/hosted/_handler.ts` creates the shared server with the hosted resolver and resource disabled, then connects
+  a fresh `WebStandardStreamableHTTPServerTransport` for each POST.
 
 This boundary keeps tool names, normalization, structured output, and model-free fallbacks identical without
 coupling application behavior to transport lifecycle.
@@ -75,6 +107,10 @@ Local stdio resolution is:
 3. `CODEX_MODEL_CONTEXT_FILE`;
 4. `CODEX_MODEL_CONTEXT`; and
 5. `CODEX_MODEL` with optional `CODEX_REASONING_LEVEL`.
+
+The Deno environment and filesystem providers that implement this local precedence live in
+`src/process/_model_context.ts`; neither `model_context` nor `mcp` imports Deno filesystem, environment, listener,
+signal, or process capabilities.
 
 The local `context://coding-agent/model` resource remains available because local fallback providers do not require
 per-turn request metadata. Hosted mode does not advertise that resource: current resource reads do not carry the
@@ -162,7 +198,7 @@ logs so reverse-proxy defaults do not widen the data boundary.
 
 ## Hosted configuration boundary
 
-`src/hosted/config.ts` is the only source of application-level hosted defaults and validation. It defines the
+`src/hosted/_config.ts` is the only source of application-level hosted defaults and validation. It defines the
 `none | jwt` authentication discriminant, conditional JWT settings, allowed origins, request size, request timeout,
 and sanitized telemetry policy. JWT is the fail-closed default. JWT mode requires `JWT_ISSUER` and `JWT_SECRET`;
 none mode omits those fields from the internal configuration even if stale strings remain in the environment.
@@ -171,7 +207,7 @@ Platform adapters only project native bindings into that schema:
 
 - `src/hosted/deno.ts` reads named environment variables for Deno Deploy and self-hosted Deno.
 - `src/hosted/cloudflare.ts` reads Cloudflare Worker bindings and constructs the native Worker handler.
-- `src/hosted/bindings.ts` enforces the shared string-binding contract before parsing.
+- `src/hosted/_bindings.ts` enforces the shared string-binding contract before parsing.
 
 Listener host and port, service restarts, container health checks, reverse proxy, TLS, and graceful shutdown are
 deployment configuration, not `HostedRuntimeConfig`. This prevents a platform manifest from silently redefining
@@ -179,12 +215,13 @@ authentication or MCP behavior.
 
 ## Runtime adapters and packaging
 
-`main.ts` is a small process-mode dispatcher. No argument and `stdio` delegate to `src/stdio.ts`; `serve` delegates
-to `src/hosted/process.ts`, which owns explicit `MCP_HOST`/`PORT` listener configuration and graceful `SIGINT` and
-`SIGTERM` shutdown. Unsupported or extra arguments fail before any transport starts.
+`main.ts` delegates only to the public `src/process/main.ts` entry module. No argument and `stdio` delegate to the
+private stdio adapter; `serve` delegates to the private self-hosted listener adapter, which owns explicit
+`MCP_HOST`/`PORT` configuration and graceful `SIGINT` and `SIGTERM` shutdown. Unsupported or extra arguments fail
+before any transport starts.
 
 `serverless.ts` exports the native Cloudflare module Worker and starts managed `Deno.serve` only when executed as a
-Deno main module. Its static dependency graph excludes `src/stdio.ts`, the process dispatcher, SDK stdio transport,
+Deno main module. Its static dependency graph excludes `src/process/`, the process dispatcher, SDK stdio transport,
 and Node-only process APIs, so Wrangler does not require `nodejs_compat`.
 
 The supported self-hosted artifacts are:

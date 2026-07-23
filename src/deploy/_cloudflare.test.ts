@@ -1,6 +1,6 @@
 import { assertEquals, assertThrows } from "@std/assert";
 
-import { buildCloudflareDeployArguments, parseCloudflareDeployTarget } from "./cloudflare.ts";
+import { buildCloudflareDeployArguments, parseCloudflareDeployTarget } from "./_cloudflare.ts";
 
 Deno.test("parseCloudflareDeployTarget normalizes the configured Worker name", () => {
 	assertEquals(

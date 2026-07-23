@@ -2,19 +2,25 @@ import { assertEquals } from "@std/assert";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
-import { type ModelContext, type ModelContextResolver, ModelContextSchema } from "../context.ts";
-import type { JsonValue } from "../json.ts";
-import { MODEL_CONTEXT_TOOL_NAME } from "../server.ts";
-import type { AuthenticationMiddleware } from "./auth.ts";
-import type { HostedTelemetryEvent } from "./capabilities.ts";
-import { parseHostedRuntimeConfig } from "./config.ts";
+import { MODEL_CONTEXT_TOOL_NAME } from "../mcp/server.ts";
+import {
+	type ModelContext,
+	type ModelContextResolver,
+	ModelContextSchema,
+} from "../model_context/model_context.ts";
+import type { AuthenticationMiddleware } from "./_auth.ts";
+import { parseHostedRuntimeConfig } from "./_config.ts";
 import {
 	createConfiguredHostedRequestHandler,
 	createHostedRequestHandler,
 	HEALTH_PATH,
 	MCP_PATH,
 	READINESS_PATH,
-} from "./handler.ts";
+} from "./_handler.ts";
+import type { HostedTelemetryEvent } from "./_telemetry.ts";
+
+type JsonPrimitive = boolean | number | string | null;
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
 const JWT_ISSUER = "https://issuer.example";
 const JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes";

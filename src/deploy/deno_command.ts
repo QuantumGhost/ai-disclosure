@@ -1,4 +1,4 @@
-import { buildDenoDeployArguments, parseDenoDeployTarget } from "./deno.ts";
+import { buildDenoDeployArguments, parseDenoDeployTarget } from "./_deno.ts";
 
 const target = parseDenoDeployTarget({
 	DENO_DEPLOY_ORG: Deno.env.get("DENO_DEPLOY_ORG"),

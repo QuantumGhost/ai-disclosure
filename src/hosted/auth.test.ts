@@ -1,8 +1,8 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import { SignJWT } from "jose";
 
-import { AuthenticationRequiredError, createAuthenticationMiddleware } from "./auth.ts";
-import { parseHostedRuntimeConfig } from "./config.ts";
+import { AuthenticationRequiredError, createAuthenticationMiddleware } from "./_auth.ts";
+import { parseHostedRuntimeConfig } from "./_config.ts";
 
 const JWT_ISSUER = "https://issuer.example";
 const JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes";

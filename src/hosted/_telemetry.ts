@@ -1,4 +1,4 @@
-import type { ModelContextStatus } from "../context.ts";
+import type { ModelContextStatus } from "../model_context/model_context.ts";
 
 export type HostedTelemetryOutcome =
 	| "accepted"

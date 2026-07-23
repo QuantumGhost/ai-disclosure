@@ -1,4 +1,4 @@
-import { buildCloudflareDeployArguments, parseCloudflareDeployTarget } from "./cloudflare.ts";
+import { buildCloudflareDeployArguments, parseCloudflareDeployTarget } from "./_cloudflare.ts";
 
 const target = parseCloudflareDeployTarget({
 	CLOUDFLARE_WORKER_NAME: Deno.env.get("CLOUDFLARE_WORKER_NAME"),

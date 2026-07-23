@@ -1,6 +1,6 @@
 import { assertEquals } from "@std/assert";
 
-import { getCodingAgentModelContext } from "../../src/context.ts";
+import { getCodingAgentModelContext } from "../../src/process/_model_context.ts";
 
 Deno.test("getCodingAgentModelContext prefers JSON file context over environment context", async () => {
 	await Deno.mkdir("./tmp", { recursive: true });

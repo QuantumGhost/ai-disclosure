@@ -1,7 +1,7 @@
 import { errors, jwtVerify } from "jose";
 import { z } from "zod";
 
-import { AuthMode, type HostedRuntimeConfig } from "./config.ts";
+import { AuthMode, type HostedRuntimeConfig } from "./_config.ts";
 
 const BEARER_PREFIX = "Bearer ";
 

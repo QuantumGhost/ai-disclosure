@@ -1,6 +1,6 @@
 import { assertEquals, assertThrows } from "@std/assert";
 
-import { buildDenoDeployArguments, parseDenoDeployTarget } from "./deno.ts";
+import { buildDenoDeployArguments, parseDenoDeployTarget } from "./_deno.ts";
 
 Deno.test("parseDenoDeployTarget normalizes the configured organization and application", () => {
 	assertEquals(

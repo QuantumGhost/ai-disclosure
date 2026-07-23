@@ -6,15 +6,15 @@ import {
 	type ModelContext,
 	type ModelContextResolver,
 	type ModelContextStatus,
-} from "../context.ts";
-import { createModelContextServer } from "../server.ts";
+} from "../model_context/model_context.ts";
+import { createModelContextServer } from "../mcp/server.ts";
 import {
 	type AuthenticationMiddleware,
 	AuthenticationRequiredError,
 	createAuthenticationMiddleware,
-} from "./auth.ts";
-import { type HostedTelemetryEvent, type HostedTelemetryOutcome, type TelemetrySink } from "./capabilities.ts";
-import type { HostedRuntimeConfig } from "./config.ts";
+} from "./_auth.ts";
+import { type HostedTelemetryEvent, type HostedTelemetryOutcome, type TelemetrySink } from "./_telemetry.ts";
+import type { HostedRuntimeConfig } from "./_config.ts";
 
 export const MCP_PATH = "/mcp";
 export const HEALTH_PATH = "/healthz";

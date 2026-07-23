@@ -1,7 +1,7 @@
-import { createJsonTelemetrySink, type TelemetrySink } from "./capabilities.ts";
-import { type HostedRuntimeBindings, parseHostedRuntimeBindings } from "./bindings.ts";
-import type { HostedRuntimeConfig } from "./config.ts";
-import { createConfiguredHostedRequestHandler, type HostedRequestHandler } from "./handler.ts";
+import { type HostedRuntimeBindings, parseHostedRuntimeBindings } from "./_bindings.ts";
+import type { HostedRuntimeConfig } from "./_config.ts";
+import { createConfiguredHostedRequestHandler, type HostedRequestHandler } from "./_handler.ts";
+import { createJsonTelemetrySink, type TelemetrySink } from "./_telemetry.ts";
 
 export type CloudflareHostedEnvironment = HostedRuntimeBindings;
 

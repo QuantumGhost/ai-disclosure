@@ -1,6 +1,6 @@
 import { assertEquals, assertThrows } from "@std/assert";
 
-import { readSelfHostedListenerConfig } from "./process.ts";
+import { readSelfHostedListenerConfig } from "./_serve.ts";
 
 Deno.test("self-hosted listener uses stable defaults", () => {
 	assertEquals(readSelfHostedListenerConfig({ get: () => undefined }), {

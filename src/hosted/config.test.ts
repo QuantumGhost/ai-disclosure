@@ -5,7 +5,7 @@ import {
 	DEFAULT_MAX_REQUEST_BYTES,
 	DEFAULT_REQUEST_TIMEOUT_MS,
 	parseHostedRuntimeConfig,
-} from "./config.ts";
+} from "./_config.ts";
 
 const JWT_ISSUER = "https://issuer.example";
 const JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes";

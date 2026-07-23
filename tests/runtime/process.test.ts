@@ -2,8 +2,11 @@ import { assertEquals, assertStringIncludes } from "@std/assert";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
-import { ModelContextSchema } from "../../src/context.ts";
-import type { JsonObject, JsonValue } from "../../src/json.ts";
+import { ModelContextSchema } from "../../src/model_context/model_context.ts";
+
+type JsonPrimitive = boolean | number | string | null;
+type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;
+type JsonObject = { [key: string]: JsonValue };
 
 const JWT_ISSUER = "https://integration-issuer.example";
 const JWT_SECRET = "integration-jwt-secret-with-at-least-32-bytes";

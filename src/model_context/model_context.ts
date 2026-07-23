@@ -1,4 +1,3 @@
-import type { RequestMeta } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 export type ModelContextStatus = "known" | "unknown" | "unavailable";
@@ -13,22 +12,9 @@ export const ModelContextSchema = z.object({
 
 export type ModelContext = z.infer<typeof ModelContextSchema>;
 
-export type ModelContextProviderOptions = {
-	contextFile?: string;
-	env?: Record<string, string | undefined>;
-};
-
 export type ModelContextResolver = {
 	resolve(requestContext?: ModelContext, signal?: AbortSignal): Promise<ModelContext>;
 };
-
-const CODEX_CONTEXT_ENV_NAME = "CODEX_MODEL_CONTEXT";
-const CODEX_MODEL_CONTEXT_FILE_ENV_NAME = "CODEX_MODEL_CONTEXT_FILE";
-const CODEX_MODEL_ENV_NAME = "CODEX_MODEL";
-const CODEX_REASONING_LEVEL_ENV_NAME = "CODEX_REASONING_LEVEL";
-const CODEX_TURN_METADATA_KEY = "x-codex-turn-metadata";
-
-export const CODEX_TURN_METADATA_SOURCE = `request:${CODEX_TURN_METADATA_KEY}`;
 
 const CodexContextSchema = z.object({
 	model: z.string().trim().min(1).optional(),
@@ -50,74 +36,12 @@ const CodexContextSchema = z.object({
 
 type CodexContextInput = z.infer<typeof CodexContextSchema>;
 
-const CodexTurnMetadataSchema = z.object({
-	model: z.string().trim().min(1).optional(),
-	reasoning_effort: z.string().trim().min(1).optional(),
-}).passthrough().transform(({ model, reasoning_effort }) => ({
-	model,
-	reasoning_effort,
-}));
-const RequestMetadataSchema = z.object({
-	[CODEX_TURN_METADATA_KEY]: CodexTurnMetadataSchema.optional(),
-}).passthrough().transform((metadata) => metadata[CODEX_TURN_METADATA_KEY]);
-
 export function parseCodexContext(input: unknown, source: string): ModelContext {
 	const parsedContext = CodexContextSchema.safeParse(input);
 	if (!parsedContext.success) {
 		return unrecognizedCodexContext(source);
 	}
 	return modelContextFromCodexInput(parsedContext.data, source);
-}
-
-export async function getCodingAgentModelContext(
-	options: ModelContextProviderOptions = {},
-): Promise<ModelContext> {
-	const env = options.env ?? Deno.env.toObject();
-
-	if (options.contextFile !== undefined) {
-		return await readContextFile(options.contextFile);
-	}
-
-	const envContextFile = env[CODEX_MODEL_CONTEXT_FILE_ENV_NAME];
-	if (envContextFile !== undefined && envContextFile.trim() !== "") {
-		return await readContextFile(envContextFile.trim());
-	}
-
-	const envContext = env[CODEX_CONTEXT_ENV_NAME];
-	if (envContext !== undefined && envContext.trim() !== "") {
-		return parseCodexContextJson(envContext, `env:${CODEX_CONTEXT_ENV_NAME}`);
-	}
-
-	const envModel = env[CODEX_MODEL_ENV_NAME];
-	if (envModel !== undefined && envModel.trim() !== "") {
-		return parseCodexContext({
-			model: envModel,
-			reasoningLevel: env[CODEX_REASONING_LEVEL_ENV_NAME],
-		}, `env:${CODEX_MODEL_ENV_NAME}`);
-	}
-
-	return {
-		status: "unavailable",
-		model: null,
-		reasoningLevel: null,
-		source: "none",
-		reason: "No supported Codex model context source was available.",
-	};
-}
-
-export function parseCodexTurnMetadata(requestMetadata: RequestMeta | undefined): ModelContext | null {
-	if (requestMetadata === undefined) {
-		return null;
-	}
-	const parsedRequestMetadata = RequestMetadataSchema.safeParse(requestMetadata);
-	if (!parsedRequestMetadata.success) {
-		return unrecognizedCodexContext(CODEX_TURN_METADATA_SOURCE);
-	}
-	if (parsedRequestMetadata.data === undefined) {
-		return null;
-	}
-
-	return parseCodexContext(parsedRequestMetadata.data, CODEX_TURN_METADATA_SOURCE);
 }
 
 export function createHostedModelContextResolver(): ModelContextResolver {
@@ -136,26 +60,7 @@ export function createHostedModelContextResolver(): ModelContextResolver {
 	};
 }
 
-export function createLocalModelContextResolver(
-	options: ModelContextProviderOptions = {},
-): ModelContextResolver {
-	return {
-		async resolve(requestContext?: ModelContext): Promise<ModelContext> {
-			if (requestContext !== undefined) {
-				return requestContext;
-			}
-
-			return await getCodingAgentModelContext(options);
-		},
-	};
-}
-
-async function readContextFile(contextFile: string): Promise<ModelContext> {
-	const contextText = await Deno.readTextFile(contextFile);
-	return parseCodexContextJson(contextText, `json-file:${contextFile}`);
-}
-
-function parseCodexContextJson(contextText: string, source: string): ModelContext {
+export function parseCodexContextJson(contextText: string, source: string): ModelContext {
 	try {
 		const parsedContext = CodexContextSchema.safeParse(JSON.parse(contextText));
 		if (!parsedContext.success) {

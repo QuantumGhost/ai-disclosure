@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { ModelContext } from "../context.ts";
-import { JsonObjectSchema, type JsonValue, JsonValueSchema } from "../json.ts";
+import type { ModelContext } from "../model_context/model_context.ts";
+import { JsonObjectSchema, type JsonValue, JsonValueSchema } from "./_json.ts";
 
 const TURN_METADATA_KEY = "x-codex-turn-metadata";
 const JsonRpcToolCallSchema = z.object({

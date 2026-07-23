@@ -117,6 +117,41 @@ their source imports. Deno task file lists, coverage preparation inputs, smoke c
 bundle assertions will be updated atomically with the moves. No compatibility wrapper modules will remain at old
 paths because they would preserve ambiguous ownership and weaken later boundary enforcement.
 
+### Apply the exact module path migration
+
+The implementation uses this old-to-new map. Public entry modules have no leading underscore; every other
+production module is package-private.
+
+| Old path | New path |
+| --- | --- |
+| `src/context.ts` | Portable behavior in `src/model_context/model_context.ts`; Deno providers in `src/process/_model_context.ts`; request metadata in `src/mcp/_request_metadata.ts` |
+| `src/context.test.ts` | `src/model_context/model_context.test.ts` and `src/process/_model_context.test.ts` |
+| request-metadata tests from `src/context.test.ts` | `src/mcp/_request_metadata.test.ts` |
+| `src/server.ts` | `src/mcp/server.ts` |
+| `src/server.test.ts` | `src/mcp/server.test.ts` |
+| `src/stdio.ts` | `src/process/_stdio.ts` |
+| `src/runtime/process_mode.ts` | `src/process/_mode.ts` |
+| `src/runtime/process_mode.test.ts` | `src/process/_mode.test.ts` |
+| `src/hosted/auth.ts` | `src/hosted/_auth.ts` |
+| `src/hosted/bindings.ts` | `src/hosted/_bindings.ts` |
+| `src/hosted/capabilities.ts` | `src/hosted/_telemetry.ts` |
+| `src/hosted/config.ts` | `src/hosted/_config.ts` |
+| `src/hosted/handler.ts` | `src/hosted/_handler.ts` |
+| `src/hosted/process.ts` | `src/process/_serve.ts` |
+| `src/hosted/process.test.ts` | `src/process/_serve.test.ts` |
+| `src/hosted/codex_smoke.ts` | `src/smoke/_codex.ts` |
+| `src/hosted/codex_smoke.test.ts` | `src/smoke/_codex.test.ts` |
+| `src/json.ts` | `src/smoke/_json.ts` |
+| `src/deploy/cloudflare.ts` | `src/deploy/_cloudflare.ts` |
+| `src/deploy/cloudflare.test.ts` | `src/deploy/_cloudflare.test.ts` |
+| `src/deploy/deno.ts` | `src/deploy/_deno.ts` |
+| `src/deploy/deno.test.ts` | `src/deploy/_deno.test.ts` |
+| `tests/src/context.test.ts` | `tests/process/model_context.test.ts` |
+
+`src/hosted/cloudflare.ts`, `src/hosted/deno.ts`, `src/deploy/*_command.ts`, `src/smoke/*.ts`, and
+`src/tooling/lint/plugin.ts` retain their paths as public platform or tooling entry modules. `src/process/main.ts` is
+the new public process entry module used by the root `main.ts` dispatcher.
+
 ## Risks / Trade-offs
 
 - [Large file relocation obscures semantic changes] -> Keep this change behavior-preserving, review rename detection,
@@ -145,5 +180,4 @@ state migration.
 
 ## Open Questions
 
-None. The implementation may choose precise private filenames within each package, but it must preserve the package
-responsibilities, public entry-module rules, and dependency direction defined here.
+None. The module map above is authoritative for this migration.

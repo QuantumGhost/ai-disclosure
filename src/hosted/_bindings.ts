@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { type HostedRuntimeConfig, type HostedRuntimeConfigInput, parseHostedRuntimeConfig } from "./config.ts";
+import { type HostedRuntimeConfig, type HostedRuntimeConfigInput, parseHostedRuntimeConfig } from "./_config.ts";
 
 export const HOSTED_RUNTIME_BINDING_NAMES = [
 	"AUTH_MODE",

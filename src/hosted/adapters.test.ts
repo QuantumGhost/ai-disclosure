@@ -2,14 +2,16 @@ import { assertEquals, assertThrows } from "@std/assert";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
-import { ModelContextSchema } from "../context.ts";
-import type { JsonValue } from "../json.ts";
-import { createJsonTelemetrySink, type TelemetrySink } from "./capabilities.ts";
-import { parseHostedRuntimeBindings } from "./bindings.ts";
+import { ModelContextSchema } from "../model_context/model_context.ts";
+import { parseHostedRuntimeBindings } from "./_bindings.ts";
+import { AuthMode } from "./_config.ts";
+import { MCP_PATH } from "./_handler.ts";
+import { createJsonTelemetrySink, type TelemetrySink } from "./_telemetry.ts";
 import { createCloudflareWorker, parseCloudflareHostedRuntimeConfig } from "./cloudflare.ts";
-import { AuthMode } from "./config.ts";
 import { createDenoHostedRequestHandler, readDenoHostedRuntimeConfig } from "./deno.ts";
-import { MCP_PATH } from "./handler.ts";
+
+type JsonPrimitive = boolean | number | string | null;
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
 const JWT_ISSUER = "https://issuer.example";
 const JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes";

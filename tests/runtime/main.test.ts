@@ -2,8 +2,8 @@ import { assertEquals } from "@std/assert";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-import { ModelContextSchema } from "../../src/context.ts";
-import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "../../src/server.ts";
+import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "../../src/mcp/server.ts";
+import { ModelContextSchema } from "../../src/model_context/model_context.ts";
 
 const CLIENT_INFO = {
 	name: "ai-disclosure-stdio-integration-test",

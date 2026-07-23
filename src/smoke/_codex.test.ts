@@ -1,7 +1,7 @@
 import { assertArrayIncludes, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { z } from "zod";
-import type { ModelContext } from "../context.ts";
-import { buildCodexSmokeArgs, extractCodexSmokeResults, rewriteCodexSmokeRequest } from "./codex_smoke.ts";
+import type { ModelContext } from "../model_context/model_context.ts";
+import { buildCodexSmokeArgs, extractCodexSmokeResults, rewriteCodexSmokeRequest } from "./_codex.ts";
 
 const TURN_METADATA_KEY = "x-codex-turn-metadata";
 const RewrittenRequestSchema = z.object({

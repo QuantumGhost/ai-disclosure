@@ -1,13 +1,13 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { z } from "zod";
 
-import { AuthMode } from "../../src/hosted/config.ts";
+const EXPECTED_AUTH_MODE = "jwt";
 
 const WranglerConfigSchema = z.object({
 	main: z.string(),
 	workers_dev: z.boolean(),
 	vars: z.object({
-		AUTH_MODE: z.nativeEnum(AuthMode),
+		AUTH_MODE: z.literal(EXPECTED_AUTH_MODE),
 	}).passthrough(),
 }).passthrough();
 
@@ -39,7 +39,7 @@ Deno.test("deployment manifests use only the process and serverless entrypoints 
 	assertEquals("name" in wranglerConfig, false);
 	assertEquals(wranglerConfig.main, "serverless.ts");
 	assertEquals(wranglerConfig.workers_dev, true);
-	assertEquals(wranglerConfig.vars.AUTH_MODE, AuthMode.Jwt);
+	assertEquals(wranglerConfig.vars.AUTH_MODE, EXPECTED_AUTH_MODE);
 	assertStringIncludes(dockerfile, 'CMD ["deno", "run", "--allow-env", "--allow-net", "main.ts", "serve"]');
 	assertStringIncludes(dockerfile, "CMD deno eval \"const response = await fetch('http://127.0.0.1:8000/readyz')");
 	assertEquals(dockerfile.includes("deno eval --allow-net"), false);

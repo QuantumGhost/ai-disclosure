@@ -9,12 +9,11 @@ import {
 	MODEL_CONTEXT_TOOL_NAME,
 } from "./server.ts";
 import {
-	CODEX_TURN_METADATA_SOURCE,
 	createHostedModelContextResolver,
-	createLocalModelContextResolver,
 	type ModelContext,
 	ModelContextSchema,
-} from "./context.ts";
+} from "../model_context/model_context.ts";
+import { CODEX_TURN_METADATA_SOURCE } from "./_request_metadata.ts";
 
 Deno.test("buildModelContextToolResponse preserves audit fields", () => {
 	const modelContext: ModelContext = {
@@ -72,12 +71,16 @@ Deno.test("shared MCP application resolves request metadata through the tool con
 
 Deno.test("local MCP application retains the model-context resource", async () => {
 	const server = createModelContextServer({
-		resolver: createLocalModelContextResolver({
-			env: {
-				CODEX_MODEL: "local-model",
-				CODEX_REASONING_LEVEL: "medium",
+		resolver: {
+			resolve(): Promise<ModelContext> {
+				return Promise.resolve({
+					status: "known",
+					model: "local-model",
+					reasoningLevel: "medium",
+					source: "env:CODEX_MODEL",
+				});
 			},
-		}),
+		},
 		includeResource: true,
 	});
 	const client = await connectClient(server);

@@ -1,4 +1,4 @@
-import { createDenoHostedRequestHandler } from "./deno.ts";
+import { createDenoHostedRequestHandler } from "../hosted/deno.ts";
 
 const DEFAULT_HOST = "0.0.0.0";
 const DEFAULT_PORT = 8000;
