@@ -1,7 +1,7 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { z } from "zod";
 
-import { AuthMode } from "../hosted/config.ts";
+import { AuthMode } from "../../src/hosted/config.ts";
 
 const WranglerConfigSchema = z.object({
 	main: z.string(),

@@ -98,6 +98,12 @@ A test that performs no I/O is a unit test. Reading environment variables does n
 classification. Any test that performs other I/O, including file system, process, network, or database access, is
 an integration test.
 
+Keep unit tests colocated with the source package they exercise under `src/`. Place every integration test under
+the root `tests/` directory and use the regular `*.test.ts` filename convention without an `integration` marker.
+When an integration test primarily exercises one source module, mirror that module's source path beneath `tests/`.
+Place entrypoint, deployment, packaging, and other cross-cutting integration tests in a semantically named
+directory beneath `tests/`.
+
 - Unit test coverage must be at least 90%.
 - Integration test coverage must be at least 80%.
 
