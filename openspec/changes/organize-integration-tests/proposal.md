@@ -11,6 +11,8 @@ test targets a specific module.
   the explicit rule that reading environment variables alone is permitted in unit tests.
 - Keep unit tests colocated with their source packages under `src/`.
 - Move all integration tests out of source packages and into the root `tests/` directory.
+- Rename relocated integration tests to the regular `*.test.ts` convention; the `tests/` directory and I/O behavior
+  identify them as integration tests, so filenames do not retain an `integration` marker.
 - Mirror the source directory structure under `tests/` when an integration test primarily exercises a specific source
   module, and group broader integration tests into semantically named directories.
 - Update Deno test and lint configuration so the relocated tests retain the existing permissions, validation, and
@@ -21,7 +23,7 @@ test targets a specific module.
 ### New Capabilities
 
 - `test-suite-organization`: Defines test classification, source-colocated unit tests, root-level integration-test
-  placement, layout rules, and validation coverage for both trees.
+  placement, filename and layout rules, and validation coverage for both trees.
 
 ### Modified Capabilities
 
@@ -30,8 +32,8 @@ test targets a specific module.
 
 ## Impact
 
-- Moves the existing `*.integration_test.ts` files from `src/` to `tests/` and updates their relative imports and any
-  repository-relative path assumptions.
+- Moves the existing `*.integration_test.ts` files from `src/` to `tests/`, renames them to `*.test.ts`, and updates
+  their relative imports and any repository-relative path assumptions.
 - Updates `deno.jsonc` test and lint inputs without changing runtime APIs, production behavior, dependencies, or
   coverage thresholds.
 - Updates `CONTRIBUTING.md` as the contributor-facing source of truth for test classification and placement.

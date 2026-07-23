@@ -25,7 +25,8 @@ alone MUST remain permitted in a unit test and MUST NOT by itself make the test 
 ### Requirement: Unit and integration tests use separate directory boundaries
 
 The project MUST keep unit tests colocated with the source package they exercise and MUST place every integration
-test under the root `tests/` directory rather than within a source package.
+test under the root `tests/` directory rather than within a source package. Integration-test files under `tests/`
+MUST use the regular `*.test.ts` filename convention and MUST NOT retain an `integration` marker in the filename.
 
 #### Scenario: Package unit test is added
 
@@ -35,7 +36,8 @@ test under the root `tests/` directory rather than within a source package.
 #### Scenario: Integration test is added
 
 - **WHEN** a test performs external I/O
-- **THEN** the test is placed under the root `tests/` directory and is not placed under `src/`
+- **THEN** the test is placed under the root `tests/` directory, uses a `*.test.ts` filename, and is not placed under
+  `src/` or named `*.integration_test.ts`
 
 ### Requirement: Integration-test layout reflects test scope
 
@@ -64,7 +66,7 @@ task with the required external-I/O permissions and existing integration coverag
 
 - **WHEN** a contributor reads the testing section of `CONTRIBUTING.md`
 - **THEN** it defines the I/O-based classification, the environment-variable exception, package-colocated unit tests,
-  and the source-mirrored or semantic integration-test layout under `tests/`
+  and the `*.test.ts` source-mirrored or semantic integration-test layout under `tests/`
 
 #### Scenario: Integration validation runs
 

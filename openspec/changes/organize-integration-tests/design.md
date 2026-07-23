@@ -19,6 +19,7 @@ under `src/`, which conflicts with the requested layout.
 - Make the external-I/O boundary visible in the repository layout.
 - Keep unit tests colocated with the package code they exercise.
 - Place every integration test under one root `tests/` tree.
+- Use the regular `*.test.ts` filename convention for integration tests after relocation.
 - Preserve source-oriented navigation for module-specific integration tests and use semantic grouping for broader
   scenarios.
 - Keep the existing integration permissions, coverage profile location, coverage threshold, and validation commands.
@@ -38,6 +39,10 @@ under `src/`, which conflicts with the requested layout.
 All tests that perform filesystem, process, network, database, or other external I/O will live under the root
 `tests/` directory. Unit tests will continue to use package-colocated `*.test.ts` files under `src/`.
 
+Integration tests beneath `tests/` will also use `*.test.ts`; they will not retain the `*.integration_test.ts`
+suffix. The directory boundary and the performed I/O carry the classification, so repeating the category in every
+filename would add noise without additional disambiguation.
+
 This creates a structural boundary that matches the separate Deno tasks and permission models. Keeping both classes
 under `src/` was considered, but it leaves classification dependent on filename inspection and conflicts with the
 requested repository-level separation.
@@ -45,19 +50,19 @@ requested repository-level separation.
 ### Choose layout based on test scope
 
 A module-focused integration test will mirror its source path beneath `tests/`. The existing context test therefore
-moves from `src/context.integration_test.ts` to `tests/src/context.integration_test.ts` because it primarily verifies
+moves from `src/context.integration_test.ts` to `tests/src/context.test.ts` because it primarily verifies
 the file-backed behavior of `src/context.ts`.
 
 Cross-cutting tests will use semantic directories rather than pretending to belong to one source module:
 
 | Current path | Target path |
 | --- | --- |
-| `src/context.integration_test.ts` | `tests/src/context.integration_test.ts` |
-| `src/runtime/main.integration_test.ts` | `tests/runtime/main.integration_test.ts` |
-| `src/runtime/process.integration_test.ts` | `tests/runtime/process.integration_test.ts` |
-| `src/runtime/serverless.integration_test.ts` | `tests/runtime/serverless.integration_test.ts` |
-| `src/runtime/deployment.integration_test.ts` | `tests/deployment/manifests.integration_test.ts` |
-| `src/runtime/cloudflare_bundle.integration_test.ts` | `tests/deployment/cloudflare_bundle.integration_test.ts` |
+| `src/context.integration_test.ts` | `tests/src/context.test.ts` |
+| `src/runtime/main.integration_test.ts` | `tests/runtime/main.test.ts` |
+| `src/runtime/process.integration_test.ts` | `tests/runtime/process.test.ts` |
+| `src/runtime/serverless.integration_test.ts` | `tests/runtime/serverless.test.ts` |
+| `src/runtime/deployment.integration_test.ts` | `tests/deployment/manifests.test.ts` |
+| `src/runtime/cloudflare_bundle.integration_test.ts` | `tests/deployment/cloudflare_bundle.test.ts` |
 
 Mirroring every existing `src/runtime/` path was considered, but deployment-manifest and bundling checks describe a
 repository-level deployment contract rather than one runtime source file. A completely flat `tests/` directory was
@@ -89,9 +94,9 @@ placement rule so contributors do not need to infer them from task configuration
 
 ## Migration Plan
 
-1. Update `CONTRIBUTING.md` with the classification, placement, and layout rules.
-2. Create `tests/src/`, `tests/runtime/`, and `tests/deployment/`, then move the six existing integration-test files
-   according to the mapping above.
+1. Update `CONTRIBUTING.md` with the classification, placement, layout, and `*.test.ts` filename rules.
+2. Create `tests/src/`, `tests/runtime/`, and `tests/deployment/`, then move and rename the six existing
+   integration-test files according to the mapping above.
 3. Update relative imports and preserve repository-root path assumptions used by subprocess and manifest tests.
 4. Update `deno.jsonc` so lint includes `tests/` and `test:integration` runs the root integration-test directory with
    the existing permission and coverage configuration.

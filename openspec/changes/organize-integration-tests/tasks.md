@@ -1,18 +1,21 @@
 ## 1. Contributor Policy
 
 - [ ] 1.1 Update `CONTRIBUTING.md` to define external-I/O integration tests, the environment-variable exception for
-  unit tests, package-colocated unit-test placement, and the source-mirrored or semantic layout under `tests/`.
+  unit tests, package-colocated unit-test placement, the source-mirrored or semantic layout under `tests/`, and the
+  regular `*.test.ts` filename convention for integration tests.
 
 ## 2. Integration-Test Migration
 
-- [ ] 2.1 Move the module-focused context integration test to `tests/src/context.integration_test.ts` and update its
+- [ ] 2.1 Move the module-focused context integration test to `tests/src/context.test.ts` and update its
   source import for the mirrored directory structure.
-- [ ] 2.2 Move the main, process, and serverless cross-cutting integration tests to `tests/runtime/` and update their
-  source imports while preserving repository-root subprocess behavior.
-- [ ] 2.3 Move the deployment manifest and Cloudflare bundle integration tests to `tests/deployment/`, rename the
-  manifest test as designed, and preserve their repository-root configuration and fixture paths.
-- [ ] 2.4 Verify that no `*.integration_test.ts` files remain under `src/` and that all six migrated files are present
-  under `tests/`.
+- [ ] 2.2 Move and rename the main, process, and serverless cross-cutting integration tests to `main.test.ts`,
+  `process.test.ts`, and `serverless.test.ts` under `tests/runtime/`, updating source imports while preserving
+  repository-root subprocess behavior.
+- [ ] 2.3 Move and rename the deployment manifest and Cloudflare bundle integration tests to
+  `tests/deployment/manifests.test.ts` and `tests/deployment/cloudflare_bundle.test.ts`, preserving their
+  repository-root configuration and fixture paths.
+- [ ] 2.4 Verify that no `*.integration_test.ts` files remain in the repository and that all six migrated `*.test.ts`
+  files are present under `tests/`.
 
 ## 3. Test and Lint Configuration
 
