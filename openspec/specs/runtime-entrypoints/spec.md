@@ -4,22 +4,40 @@
 
 Defines the public process and serverless runtime entrypoints, their dependency boundaries, supported deployment
 references, import-safety guarantees, and root-level TypeScript source layout.
-
 ## Requirements
 ### Requirement: Repository exposes two public TypeScript runtime entrypoints
-The repository MUST expose exactly `main.ts` and `serverless.ts` as root-level TypeScript program files. All other application implementation, runtime adapter, test, and smoke-utility TypeScript files MUST reside under `src/`.
+
+The repository MUST expose exactly `main.ts` and `serverless.ts` as root-level TypeScript program files. All other
+application implementation, runtime adapter, and smoke-utility TypeScript files MUST reside under `src/`. Unit-test
+TypeScript files MUST remain colocated with their source packages under `src/`, while integration-test TypeScript files
+MUST reside under the root `tests/` directory.
 
 #### Scenario: Root TypeScript inventory is inspected
+
 - **WHEN** the committed root-level TypeScript files are enumerated
 - **THEN** the inventory contains only `main.ts` and `serverless.ts`
 
 #### Scenario: Internal TypeScript source is added
-- **WHEN** implementation, adapter, test, or smoke-utility TypeScript code is introduced or relocated
+
+- **WHEN** implementation, adapter, or smoke-utility TypeScript code is introduced or relocated
 - **THEN** it is placed under a purpose-specific directory within `src/` rather than exposed as another root entrypoint
 
+#### Scenario: Unit test is added
+
+- **WHEN** a TypeScript unit test is introduced or relocated
+- **THEN** it remains colocated with its applicable source package under `src/`
+
+#### Scenario: Integration test is added
+
+- **WHEN** a TypeScript integration test is introduced or relocated
+- **THEN** it is placed under the root `tests/` tree according to the repository's integration-test organization rules
+
 #### Scenario: Project metadata is retained
-- **WHEN** documentation, OpenSpec artifacts, Deno or Wrangler configuration, container definitions, or deployment manifests require conventional non-`src` locations
-- **THEN** those non-TypeScript project files may remain in their tool-appropriate locations without creating another runtime entrypoint
+
+- **WHEN** documentation, OpenSpec artifacts, Deno or Wrangler configuration, container definitions, or deployment
+  manifests require conventional non-`src` locations
+- **THEN** those non-TypeScript project files may remain in their tool-appropriate locations without creating another
+  runtime entrypoint
 
 ### Requirement: Process entrypoint selects stdio or self-hosted service mode
 `main.ts` SHALL be the only public process entrypoint and SHALL delegate transport startup to internal adapters without implementing MCP application behavior.
