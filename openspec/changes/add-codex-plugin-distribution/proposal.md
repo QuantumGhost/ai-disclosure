@@ -1,33 +1,41 @@
 ## Why
 
-`ai-disclosure` skill 依赖一个本地 MCP tool，但仓库当前没有能够同时安装 skill 并配置 MCP server
-的分发单元。要求用户手工复制 skill、维护包含绝对路径的客户端配置，不仅安装脆弱，也会让 skill 与
-server 的契约被独立升级而发生漂移。
+The `ai-disclosure` skill and its model-reporting MCP server are still installed separately, while the existing
+plugin plan assumes every user must run a bundled local Deno server. Hosted MCP support now receives the same
+request-scoped Codex model metadata, so the plugin can provide a zero-runtime installation and replace the
+overloaded `model-context` public naming before either the plugin or tool contract is published.
 
 ## What Changes
 
-- 将 skill 与本地 model-context MCP server 打包为一个带版本的 Codex Plugin。
-- 增加由 plugin 管理的 MCP 声明，以可迁移的相对路径启动随包发布的 Deno stdio server，并转发 支持的
-  Codex context 环境变量。
-- 提供 Codex marketplace 安装入口，使用户通过一次显式、可审计的操作安装 skill 与 MCP 声明。
-- 将 Deno 与 Codex Plugin 支持声明为安装前置条件，不在 skill 激活时尝试安装可执行依赖。
-- 补充安装、验证、升级和卸载文档，并在 MCP server 不可用时继续保留 model-free fallback。
+- Package the `ai-disclosure` skill and a hosted Streamable HTTP MCP declaration as one versioned Codex Plugin.
+- **BREAKING** Rename the MCP server configuration and protocol identity from `coding-agent-model-context` to
+  `ai-disclosure`.
+- **BREAKING** Rename the public tool from `get_coding_agent_model_context` to
+  `get_current_coding_agent_model` while preserving its response schema and unavailable fallback behavior.
+- Point the plugin MCP declaration at `https://ai-disclosure.quantumlab.app/mcp` using `AUTH_MODE=none`, without a
+  bearer-token setting or a local Deno runtime dependency.
+- Keep local stdio as an explicitly documented offline or local-provider fallback rather than a plugin-installed
+  dependency.
+- Add manifest, naming-contract, hosted-availability, installation, upgrade, and removal verification.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `codex-plugin-distribution`: 定义 AI Disclosure 的 Codex Plugin 原子打包、安装、MCP 启动和
-  不可用降级行为。
+- `codex-plugin-distribution`: Defines atomic distribution of the `ai-disclosure` skill and hosted MCP declaration,
+  including installation, lifecycle, availability fallback, and manifest validation.
 
 ### Modified Capabilities
 
-无。
+- `coding-agent-model-context`: Changes the public MCP server and tool names while preserving request metadata,
+  response states, trust boundaries, and local fallback semantics.
 
 ## Impact
 
-- 在仓库中增加 Codex Plugin、MCP 声明和 marketplace entry。
-- 可能将规范的 skill 文件迁移到 plugin 惯用的 skill 目录，并同步更新文档与测试。
-- 继续保持 disclosure policy 与 MCP implementation 分离，不修改 MCP tool schema 或 disclosure
-  wording。
-- 继续要求本地 Deno runtime，并在首次运行时解析 lockfile 固定的依赖。
+- Adds Codex Plugin, marketplace, and hosted MCP manifests without bundling application source or requiring Deno on
+  user machines.
+- Updates the MCP server identity, tool registration, skill instructions, smoke utilities, tests, and documentation.
+- Requires a stable production hostname and an operator-owned unauthenticated hosted deployment before publishing
+  the plugin.
+- Does not change the tool response JSON shape, Codex request metadata key, hosted runtime adapters, or disclosure
+  wording.

@@ -1,105 +1,119 @@
 ## Context
 
-仓库当前同时包含根目录下的 `SKILL.md` 与 Deno stdio MCP server。Skill 在需要模型名称时调用
-`get_coding_agent_model_context`，但用户必须分别安装 skill 和配置 server；旧文档中的配置还依赖
-本机绝对路径。Agent Skills 规范只描述 skill 内容与兼容性，不定义 MCP dependency installation。
+The repository contains an `ai-disclosure` skill and a Deno MCP application that reports the model and optional
+reasoning effort explicitly supplied by Codex. The MCP application now supports both local stdio and stateless
+Streamable HTTP. Hosted requests carry the relevant values in
+`params._meta["x-codex-turn-metadata"]`, so hosted resolution no longer depends on local files or environment
+fallbacks.
 
-Codex Plugin 提供了更高一层的组合边界：plugin manifest 可以同时引用 `skills/` 与 `.mcp.json`，
-marketplace 则提供显式安装入口。当前 server 必须读取本地 Codex process 可见的 context，因此不能用
-hosted MCP 代替本地 stdio server。
+The original plugin design predates hosted support and packages a local Deno stdio process. That would require every
+plugin user to install Deno, grant local filesystem and environment permissions, and resolve dependencies even though
+the hosted path already satisfies the skill's normal request-scoped use case.
+
+The current public names also describe the result as broad "model context". The service actually reports the current
+coding-agent model selection plus optional reasoning effort for disclosure drafting. The plugin has not been
+published and the only current user controls all clients, so the names can change atomically without a compatibility
+period.
 
 ## Goals / Non-Goals
 
 **Goals:**
 
-- 使用一个带版本的 Codex Plugin 原子分发 skill 与 MCP 声明。
-- 让 MCP 启动配置不依赖 clone 位置或用户本机绝对路径。
-- 保持 disclosure policy、MCP adapter 和 context provider 的现有职责边界。
-- 明确 Deno、环境变量转发和用户信任确认等运行前提。
-- 为安装、升级、卸载和 unavailable fallback 提供可验证行为。
+- Distribute the skill and hosted MCP declaration as one versioned Codex Plugin.
+- Require no local application checkout, Deno runtime, filesystem access, environment forwarding, or bearer token for
+  normal plugin use.
+- Use `ai-disclosure` as the product and MCP server identity.
+- Use `get_current_coding_agent_model` as the precise public operation name.
+- Preserve the existing response variants, client-supplied metadata trust boundary, and model-free fallback.
+- Keep local stdio available as a separately configured offline and custom-provider fallback.
+- Validate plugin installation and the MCP naming contract without modifying the developer's normal Codex home.
 
 **Non-Goals:**
 
-- 定义跨 Codex、Claude、VS Code 等客户端的通用 Skill + MCP 安装规范。
-- 在 skill 激活时自动安装 Deno、下载可执行文件或修改用户配置。
-- 将本地 context server 改为 hosted MCP server。
-- 修改 `get_coding_agent_model_context` 的输入输出契约或 disclosure wording。
-- 在本次变更中发布到公共 Codex marketplace 或 MCP Registry。
+- Authenticate or attest the client-supplied model value.
+- Add application-level rate limiting or multi-provider automatic failover.
+- Remove local stdio or its file and environment fallback providers.
+- Change disclosure wording or include reasoning effort unless the user explicitly requests it.
+- Publish the plugin before a stable production hostname and operational policy are selected.
 
 ## Decisions
 
-1. 使用 Codex Plugin 作为组合与版本边界。
+1. Use product identity for the server and operation identity for the tool.
 
-   仓库增加 `.codex-plugin/plugin.json`，由它引用规范的 skill collection 和 `.mcp.json`。Plugin
-   version 同时约束 policy 与 server declaration，避免独立安装造成契约漂移。
+   The plugin, MCP configuration key, and MCP `serverInfo.name` use `ai-disclosure`. The tool uses
+   `get_current_coding_agent_model`. This separates the installable product from one capability and avoids implying
+   that the service provides prompt context, repository context, context-window data, or an authenticated identity.
 
-   备选方案是仅在 README 中保留 `codex mcp add` 命令，但这仍然需要两套安装与升级流程；另一个
-   备选方案是在 `SKILL.md` metadata 中加入自定义 MCP 字段，但 Agent Skills client 不会标准化执行
-   该字段。
+   Names such as `identity`, `provenance`, and `attestation` are rejected because the input is client-supplied and can
+   be forged. `get_coding_agent_model_metadata` is accurate but less direct than the action the skill needs.
 
-2. 将规范的 skill 放在 `skills/ai-disclosure/SKILL.md`，只保留一个 policy source。
+2. Preserve the existing wire data contract during the breaking name change.
 
-   Plugin 使用惯用的 `skills/` collection 布局，README、architecture documentation 与测试引用新的
-   canonical path。实现不得复制两份可独立编辑的 disclosure policy。直接依赖根目录 `SKILL.md` 的
-   用户需要按迁移文档改用 plugin 安装或新的 skill path。
+   The request metadata key, normalized `known | unknown | unavailable` states, `model`, `reasoningLevel`, `source`,
+   and `reason` fields remain unchanged. The local resource and fallback providers also retain their existing
+   behavior. Only repository-owned public server and tool identifiers change.
 
-   备选方案是保留根文件并在 plugin 目录复制一份，但长期会产生 policy drift；使用 symlink 则会带来
-   跨平台和打包兼容性问题。
+   No compatibility alias is registered. The plugin is unpublished, the tool has one controlled user, and exposing
+   two names would create duplicate tools and prolong an inaccurate contract.
 
-3. MCP declaration 使用相对路径启动随 plugin 分发的 Deno server。
+3. Configure one hosted HTTP MCP server in the plugin.
 
-   `.mcp.json` 以 plugin root 为 `cwd`，执行 `deno run --allow-env --allow-read main.ts`，并显式转发
-   `CODEX_MODEL_CONTEXT_FILE`、`CODEX_MODEL_CONTEXT`、`CODEX_MODEL` 和
-   `CODEX_REASONING_LEVEL`。配置不得包含开发者工作区的绝对路径。
+   `.mcp.json` declares an HTTP server named `ai-disclosure` at
+   `https://ai-disclosure.quantumlab.app/mcp`. It omits `bearer_token_env_var` because the selected production
+   deployment uses `AUTH_MODE=none`. The plugin therefore does not launch a process or depend on
+   installation-relative application source.
 
-   Deno 仍是外部前置条件。沿用源码启动符合当前 Deno-first、无额外 bundling step 的设计；发布平台
-   二进制会增加构建、签名和多平台 release matrix，不属于本次范围。
+   The operator-controlled custom domain is the public contract rather than a `workers.dev` or `deno.net` hostname,
+   so the runtime provider can change without republishing the plugin.
 
-4. 仓库提供可由 Codex CLI 注册的 marketplace manifest。
+4. Keep local stdio outside the plugin installation boundary.
 
-   `.agents/plugins/marketplace.json` 暴露 `ai-disclosure` plugin source。优先让仓库根目录同时作为
-   plugin root，以避免复制 server source。实现开始时需要使用隔离的 Codex home 验证 marketplace
-   loader 是否接受指向根目录的 local source；如果当前 Codex schema 不接受，则采用仅改变分发布局、
-   不复制 canonical source 的最小兼容结构，并在实现前更新本设计。
+   Local stdio remains supported for offline use, local-only context providers, and manual fallback. Documentation
+   provides an explicit `codex mcp add ... -- deno run ...` path, but plugin installation neither registers nor starts
+   it. This keeps the default user experience remote and dependency-free without deleting the more capable local
+   adapter.
 
-5. 安装必须显式，运行失败必须安全降级。
+5. Treat the hosted endpoint as an operational dependency with safe semantic fallback.
 
-   Marketplace/Plugin installation 是唯一会注册 MCP server 的步骤。Skill activation 不得修改配置或
-   安装 runtime。Deno 缺失、server 启动失败或 context unavailable 时，现有 model-free fallback 继续
-   生效，且不得推断 model 或 reasoning data。
+   If the endpoint is unavailable or returns no usable model value, the skill uses its existing model-free disclosure
+   rather than guessing. The server remains stateless and processes only request-scoped data. The production operator
+   must document that `AUTH_MODE=none` makes the endpoint public and must apply appropriate platform-level abuse
+   controls before broad distribution.
 
-6. 使用静态验证与隔离 smoke test 覆盖分发契约。
+6. Use a canonical skill path and isolated distribution verification.
 
-   Deno tests 解析 plugin 与 marketplace JSON，验证引用路径存在、路径为相对路径、MCP server 名称及
-   context environment allowlist 正确，并继续运行现有 protocol smoke test。Codex CLI 的端到端安装
-   验证使用临时隔离配置，避免修改开发者真实的 Codex configuration。
+   The canonical policy moves to `skills/ai-disclosure/SKILL.md`; no independently editable root copy remains. The
+   plugin manifest references that skill collection and `.mcp.json`. Tests parse every manifest, verify the exact
+   server and tool names, reject local commands and absolute paths, and run Codex installation with a temporary
+   isolated home. Codex CLI `0.145.0` is the initial schema-validation baseline.
 
 ## Risks / Trade-offs
 
-- [Codex Plugin schema 仍可能演进] → 对 manifest 采用最小字段集，并在测试与文档中记录验证过的 Codex
-  version。
-- [仓库根目录作为 marketplace plugin source 可能不受支持] → 首先做隔离验证；失败时重新评估布局，
-  不通过复制 canonical source 绕过问题。
-- [移动根目录 `SKILL.md` 会影响直接路径消费者] → 在 README 中提供迁移说明，并将 plugin 安装作为
-  canonical usage。
-- [Deno 未安装或首次依赖解析失败] → 在 compatibility 与安装文档中显式列出前置条件，并验证错误不会
-  导致伪造 model disclosure。
-- [广泛的 `--allow-env` 与 `--allow-read` 权限增加本地权限面] → 保持与现有 provider 需求一致，并在
-  后续能够稳定确定 context file path 时再收窄权限。
+- [The hosted endpoint becomes a plugin availability dependency] -> Preserve the model-free fallback and verify the
+  endpoint through protocol and Codex smoke tests before release.
+- [`AUTH_MODE=none` exposes a public unauthenticated tool] -> Keep the tool read-only, retain request bounds and
+  privacy controls, and apply operator-owned edge abuse controls before broad distribution.
+- [The server and tool rename breaks existing local configuration] -> Update all controlled clients, examples, and
+  tests atomically; no public migration window is required before release.
+- [A hard-coded provider hostname would couple every installation to one runtime] -> Use an operator-controlled custom
+  domain in the plugin manifest.
+- [Hosted request metadata is forgeable] -> Continue treating it only as disclosure metadata and never as an
+  authorization, billing, or entitlement signal.
+- [Codex Plugin schemas may evolve] -> Use the smallest manifest field set demonstrated by the installed Codex
+  version and validate it in an isolated smoke test.
 
 ## Migration Plan
 
-1. 在隔离的 Codex configuration 下验证最小 plugin 与 marketplace 布局。
-2. 增加 plugin manifest、MCP declaration 和 marketplace manifest。
-3. 将 skill 移至 canonical collection path，并更新所有仓库引用。
-4. 增加 manifest validation、relative-path 和 MCP startup tests。
-5. 更新安装、验证、升级、卸载、前置条件和迁移文档。
-6. 运行 Deno formatting、type checking、tests，并执行隔离的 Codex plugin install smoke test。
+1. Select and verify the stable production hostname and deploy the hosted endpoint with `AUTH_MODE=none`.
+2. Rename the MCP server and tool across implementation, skill instructions, tests, smoke utilities, and docs.
+3. Add the plugin, hosted MCP, and marketplace manifests using the stable URL.
+4. Move the skill to its canonical plugin collection path and remove the legacy root copy.
+5. Validate manifests, naming, hosted behavior, and isolated plugin installation.
+6. Replace the current user's old MCP registration with the plugin installation.
 
-Rollback 时移除 plugin/marketplace manifests，将 skill 恢复到原路径，并保留现有 MCP server source；
-不存在持久化数据迁移。
+Rollback removes the unpublished plugin manifests and restores the previous server/tool identifiers in the single
+controlled client. No persistent data migration is involved.
 
 ## Open Questions
 
-- 当前 Codex marketplace schema 是否允许 manifest 中的 local plugin source 指向 marketplace root。
-- 发布仓库确定后，marketplace name 与 Git source 应采用哪个稳定 publisher namespace。
+- Which Cloudflare edge abuse controls will protect the public endpoint before marketplace publication?
