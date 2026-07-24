@@ -2,7 +2,11 @@ import { assertEquals } from "@std/assert";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
-import { CODEX_TURN_METADATA_KEY, CODEX_TURN_METADATA_SOURCE, MODEL_CONTEXT_TOOL_NAME } from "../mcp/protocol.ts";
+import {
+	CODEX_TURN_METADATA_KEY,
+	CODEX_TURN_METADATA_SOURCE,
+	CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
+} from "../mcp/protocol.ts";
 import {
 	type ModelContext,
 	type ModelContextResolver,
@@ -259,7 +263,9 @@ Deno.test("hosted handler processes the stateless MCP lifecycle with direct JSON
 	}));
 	const toolsBody = ToolListResponseSchema.parse(await toolsResponse.json());
 	assertEquals(toolsResponse.status, 200);
-	assertEquals(toolsBody.result.tools.map((tool: { name: string }) => tool.name), [MODEL_CONTEXT_TOOL_NAME]);
+	assertEquals(toolsBody.result.tools.map((tool: { name: string }) => tool.name), [
+		CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
+	]);
 
 	const toolResponse = await handler(createMcpRequest(createToolCall(3, "gpt-5.6-sol", "high")));
 	const toolBody = ToolResponseSchema.parse(await toolResponse.json());
@@ -529,7 +535,7 @@ function createToolCall(id: number, model: string, reasoningEffort?: string) {
 		id,
 		method: "tools/call",
 		params: {
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 			_meta: {
 				[CODEX_TURN_METADATA_KEY]: {

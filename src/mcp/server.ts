@@ -4,9 +4,9 @@ import type { RequestMeta } from "@modelcontextprotocol/sdk/types.js";
 import type { ModelContext, ModelContextResolver } from "../model_context/model_context.ts";
 import { parseCodexTurnMetadata } from "./_request_metadata.ts";
 import { buildModelContextToolResponse } from "./_tool_response.ts";
-import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "./protocol.ts";
+import { CURRENT_CODING_AGENT_MODEL_TOOL_NAME, MODEL_CONTEXT_RESOURCE_URI } from "./protocol.ts";
 
-const SERVER_NAME = "coding-agent-model-context";
+const SERVER_NAME = "ai-disclosure";
 const SERVER_VERSION = "0.1.0";
 
 type ModelContextRequestExtra = {
@@ -29,9 +29,9 @@ export function createModelContextServer(
 	});
 
 	server.registerTool(
-		MODEL_CONTEXT_TOOL_NAME,
+		CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 		{
-			title: "Get coding agent model context",
+			title: "Get current coding agent model",
 			description: "Returns the Codex model and reasoning level explicitly supplied for the current request.",
 			inputSchema: {},
 		},

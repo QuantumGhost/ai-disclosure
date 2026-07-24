@@ -26,8 +26,10 @@ const EXPECTED_PRODUCTION_MODULES = [
 	"src/process/main.ts",
 	"src/smoke/_codex.ts",
 	"src/smoke/_json.ts",
+	"src/smoke/_plugin.ts",
 	"src/smoke/codex.ts",
 	"src/smoke/hosted.ts",
+	"src/smoke/plugin.ts",
 	"src/tooling/lint/plugin.ts",
 ] as const;
 
@@ -42,6 +44,7 @@ const PUBLIC_ENTRY_MODULES = new Set([
 	"src/process/main.ts",
 	"src/smoke/codex.ts",
 	"src/smoke/hosted.ts",
+	"src/smoke/plugin.ts",
 	"src/tooling/lint/plugin.ts",
 ]);
 

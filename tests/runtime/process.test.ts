@@ -5,7 +5,7 @@ import { z } from "zod";
 import {
 	CODEX_TURN_METADATA_KEY,
 	CODEX_TURN_METADATA_SOURCE,
-	MODEL_CONTEXT_TOOL_NAME,
+	CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 } from "../../src/mcp/protocol.ts";
 import {
 	ModelContextSchema,
@@ -297,7 +297,7 @@ function createToolCall(id: number, metadata?: JsonValue) {
 		id,
 		method: "tools/call",
 		params: {
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 			_meta: requestMetadata,
 		},

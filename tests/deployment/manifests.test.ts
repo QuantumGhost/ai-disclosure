@@ -1,7 +1,17 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { z } from "zod";
 
-const EXPECTED_AUTH_MODE = "jwt";
+const EXPECTED_AUTH_MODE = "none";
+
+const DenoConfigSchema = z.object({
+	deploy: z.object({
+		runtime: z.object({
+			entrypoint: z.literal("serverless.ts"),
+		}).strict(),
+		org: z.literal("quantumghost"),
+		app: z.literal("ai-disclosure-mcp"),
+	}).passthrough(),
+}).passthrough();
 
 const WranglerConfigSchema = z.object({
 	main: z.string(),
@@ -12,28 +22,29 @@ const WranglerConfigSchema = z.object({
 }).passthrough();
 
 Deno.test("deployment manifests use only the process and serverless entrypoints without embedded secrets", async () => {
-	const denoConfig = await Deno.readTextFile("deno.jsonc");
+	const denoConfigText = await Deno.readTextFile("deno.jsonc");
+	const denoConfig = DenoConfigSchema.parse(JSON.parse(denoConfigText));
 	const wranglerConfig = WranglerConfigSchema.parse(JSON.parse(await Deno.readTextFile("wrangler.jsonc")));
 	const dockerfile = await Deno.readTextFile("Dockerfile");
 	const systemdService = await Deno.readTextFile("deploy/systemd/ai-disclosure-mcp.service");
 	const caddyConfig = await Deno.readTextFile("deploy/caddy/Caddyfile");
 	const workflow = await Deno.readTextFile(".github/workflows/deploy-hosted.yml");
 
-	assertStringIncludes(denoConfig, '"mcp": "deno run --allow-env --allow-read main.ts stdio"');
-	assertStringIncludes(denoConfig, '"mcp:http": "deno run --allow-env --allow-net main.ts serve"');
+	assertStringIncludes(denoConfigText, '"mcp": "deno run --allow-env --allow-read main.ts stdio"');
+	assertStringIncludes(denoConfigText, '"mcp:http": "deno run --allow-env --allow-net main.ts serve"');
 	assertStringIncludes(
-		denoConfig,
+		denoConfigText,
 		'"deploy:deno": "deno run --allow-env=DENO_DEPLOY_ORG,DENO_DEPLOY_APP --allow-run=deno src/deploy/deno_command.ts"',
 	);
-	assertEquals(/^\s*"org"\s*:/m.test(denoConfig), false);
-	assertEquals(/^\s*"app"\s*:/m.test(denoConfig), false);
-	assertStringIncludes(denoConfig, '"runtime": {\n\t\t\t"entrypoint": "serverless.ts"\n\t\t}');
+	assertEquals(denoConfig.deploy.org, "quantumghost");
+	assertEquals(denoConfig.deploy.app, "ai-disclosure-mcp");
+	assertEquals(denoConfig.deploy.runtime.entrypoint, "serverless.ts");
 	assertStringIncludes(
-		denoConfig,
+		denoConfigText,
 		'"deploy:cloudflare": "deno run --allow-env=CLOUDFLARE_WORKER_NAME --allow-run=deno src/deploy/cloudflare_command.ts"',
 	);
 	assertStringIncludes(
-		denoConfig,
+		denoConfigText,
 		'"smoke:codex": "deno run --allow-env --allow-net --allow-run=codex --allow-read=temp/codex src/smoke/codex.ts"',
 	);
 	assertEquals("name" in wranglerConfig, false);
@@ -63,7 +74,7 @@ Deno.test("deployment manifests use only the process and serverless entrypoints 
 	assertEquals(rootTypeScriptFiles, ["main.ts", "serverless.ts"]);
 
 	const serializedManifests = JSON.stringify({
-		denoConfig,
+		denoConfig: denoConfigText,
 		wranglerConfig,
 		dockerfile,
 		systemdService,

@@ -15,8 +15,8 @@ Use disclosure to make two things clear:
 
 ## Resolve the model
 
-Before writing or updating a disclosure that names a model, call the `get_coding_agent_model_context` tool from the
-`coding-agent-model-context` MCP server.
+Before writing or updating a disclosure that names a model, call the `get_current_coding_agent_model` tool from the
+`ai-disclosure` MCP server.
 
 - If the result includes a non-null `model`, use that value exactly wherever the disclosure names the model.
   Replace any stale or placeholder model already present in the text or trailer.

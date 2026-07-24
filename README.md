@@ -4,18 +4,64 @@ AI Disclosure helps make AI-assisted software work transparent and accountable.
 
 The project provides:
 
-- an `ai-disclosure` skill that adds concise disclosure statements to commits, pull requests, and issues; and
-- a Deno MCP server that reports the current Codex model context so disclosures can use an accurate model name.
+- a versioned Codex Plugin that installs the `ai-disclosure` skill and hosted MCP declaration together; and
+- a portable MCP server that reports the current Codex model so disclosures can use an accurate model name.
 
 The skill requires human review and responsibility for the final work. When model context is not available, it
 avoids guessing and uses a model-free disclosure instead.
 
-See [SKILL.md](SKILL.md) for the disclosure policy, [ARCHITECTURE.md](ARCHITECTURE.md) for the system design, and
-[CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
+See [plugins/skills/ai-disclosure/SKILL.md](plugins/skills/ai-disclosure/SKILL.md) for the disclosure policy,
+[ARCHITECTURE.md](ARCHITECTURE.md) for the system design, and [CONTRIBUTING.md](CONTRIBUTING.md) before making
+changes.
 
-## Model-context MCP server
+## Install the Codex Plugin
 
-The server exposes `get_coding_agent_model_context`. The result is normalized into one of three states:
+Codex CLI 0.145.0 is the validated baseline. Register this repository as the `quantumlab` marketplace and install
+the Plugin:
+
+```bash
+codex plugin marketplace add QuantumGhost/ai-disclosure
+codex plugin add ai-disclosure@quantumlab
+codex plugin list
+codex mcp list
+```
+
+The Plugin installs the skill and the hosted `ai-disclosure` MCP declaration as one versioned unit. It requires no
+local Deno runtime, application checkout, bearer token, or background process. The MCP configuration uses the
+stable endpoint `https://ai-disclosure.quantumlab.app/mcp`; provider-specific `workers.dev` and `deno.net`
+hostnames are deliberately excluded from the installed contract.
+
+Plugin installation is the only operation that registers these components. Merely discovering or activating the
+skill never installs a runtime, starts a process, downloads an executable, or modifies Codex configuration.
+
+### Upgrade
+
+Codex CLI 0.145.0 has no direct Plugin update command. Refresh the Git marketplace snapshot, then reinstall the
+Plugin as one unit:
+
+```bash
+codex plugin marketplace upgrade quantumlab
+codex plugin remove ai-disclosure@quantumlab
+codex plugin add ai-disclosure@quantumlab
+```
+
+### Remove
+
+Remove the installed Plugin, then optionally remove its Marketplace registration:
+
+```bash
+codex plugin remove ai-disclosure@quantumlab
+codex plugin marketplace remove quantumlab
+```
+
+If the hosted endpoint is unavailable or returns no usable model, disclosure generation must not infer a model. Use
+the model-free wording defined by the skill. The [local stdio fallback](#local-stdio-fallback) remains available
+for offline operation and local-only providers, but the Plugin does not install or configure it.
+
+## Current-model MCP server
+
+The server identity is `ai-disclosure` and it exposes `get_current_coding_agent_model`. The result is normalized
+into one of three states:
 
 - `known`: both the model and reasoning effort are available;
 - `unknown`: the model is available but reasoning effort is not; or
@@ -25,32 +71,20 @@ Hosted and local stdio modes share the same tool and response contract. Hosted m
 and exposes only the tool. Local stdio also exposes the `context://coding-agent/model` resource and supports local
 file and environment fallbacks.
 
-## Register a hosted server directly with Codex
+## Register the hosted server manually
 
-JWT-protected hosted access requires HTTPS and an operator-issued HS256 JWT. Make the compact JWT available only to
-the process that starts Codex:
+Plugin installation is preferred. To register the production endpoint without the Plugin, add the same
+unauthenticated Streamable HTTP server directly:
 
 ```bash
-export MCP_AUTH_TOKEN="replace-with-an-operator-issued-jwt"
-export MCP_SERVER_URL="https://mcp.example.com/mcp"
-
-codex mcp add ai-disclosure-model-context \
-	--url "$MCP_SERVER_URL" \
-	--bearer-token-env-var MCP_AUTH_TOKEN
+codex mcp add ai-disclosure \
+	--url "https://ai-disclosure.quantumlab.app/mcp"
 codex mcp list
 ```
 
-`MCP_AUTH_TOKEN` is a client-local variable in this example. The hosted server never reads it as configuration.
-Restart the Codex client after changing persistent MCP configuration. The CLI, IDE extension, and ChatGPT desktop
-Codex client share the same Codex MCP configuration on a host. For a deliberately unauthenticated `AUTH_MODE=none`
-deployment, omit `--bearer-token-env-var` entirely.
-
-The repository's current non-production verification deployments are:
-
-- Deno Deploy: `https://ai-disclosure-mcp.quantumghost.deno.net/mcp`
-- Cloudflare Workers: `https://ai-disclosure-mcp.qg.workers.dev/mcp`
-
-They require a matching operator-issued JWT and do not carry a production availability commitment.
+Do not add `--bearer-token-env-var`: the production deployment intentionally uses `AUTH_MODE=none`. Restart the
+Codex client after changing persistent MCP configuration. The CLI, IDE extension, and ChatGPT desktop Codex client
+share the same Codex MCP configuration on a host.
 
 ## Hosted HTTP contract
 
@@ -112,8 +146,11 @@ unset JWT_ISSUER JWT_SECRET MCP_AUTH_TOKEN
 deno run --allow-env --allow-net main.ts serve
 ```
 
-`AUTH_MODE=none` exposes `/mcp` without access authentication. Do not use it on an untrusted network without an
-external authentication boundary. The default listener is `0.0.0.0:8000`.
+`AUTH_MODE=none` exposes `/mcp` without access authentication. For this read-only public service, that risk is
+accepted only with explicit operator review: requests remain size- and time-bounded, browser origins are rejected
+by default, model metadata is never trusted for authorization, and the Cloudflare proxy boundary should retain DDoS
+and bot controls. There is no application-level quota, authenticated caller identity, or cost isolation, so abuse
+can still consume platform capacity. The default local listener is `0.0.0.0:8000`.
 
 The smoke runner verifies health, known, unknown, and unavailable model context, concurrent request isolation,
 absent session headers, and latency thresholds.
@@ -153,17 +190,17 @@ Self-hosted listener settings are deliberately separate from application policy:
 
 ### Deno Deploy
 
-Deno Deploy is the canonical hosted runtime. The repository deployment configuration selects `serverless.ts` as the
-runtime entry point. The module starts managed `Deno.serve` only when Deno Deploy executes it as the main module;
-importing it does not create a listener.
+The repository deployment configuration selects `serverless.ts` as the runtime entry point and records the
+`quantumghost/ai-disclosure-mcp` target. The module starts managed `Deno.serve` only when Deno Deploy executes it
+as the main module; importing it does not create a listener.
 
-For JWT mode, provision `AUTH_MODE=jwt`, `JWT_ISSUER`, and secret-managed `JWT_SECRET` as application environment
-values. For none mode, set `AUTH_MODE=none` explicitly and remove stale JWT values. Configure the deployment target
-and provide a Deno Deploy token through the environment before deploying:
+The production application must set `AUTH_MODE=none` explicitly and remove stale `JWT_ISSUER` and `JWT_SECRET`
+values. The deployment wrapper still requires the target values explicitly so CI and local publication select the
+same production application:
 
 ```bash
-export DENO_DEPLOY_ORG=example-org
-export DENO_DEPLOY_APP=example-app
+export DENO_DEPLOY_ORG=quantumghost
+export DENO_DEPLOY_APP=ai-disclosure-mcp
 deno task deploy:deno
 ```
 
@@ -173,15 +210,12 @@ variables with the same names. Keep environment files containing runtime values 
 
 ### Cloudflare Workers
 
-The committed Worker configuration defaults to `AUTH_MODE=jwt`. Configure the environment-specific issuer and
-provision the HS256 secret as a Workers secret before deploying:
+The committed Worker configuration sets `AUTH_MODE=none`; no JWT secret is required. Before publication, verify
+that stale `JWT_ISSUER` and `JWT_SECRET` secrets are absent from the selected Worker, then deploy only after
+operator approval:
 
 ```bash
 export CLOUDFLARE_WORKER_NAME=example-worker
-deno run --node-modules-dir=auto -A npm:wrangler@^4.33.2 \
-	secret put JWT_ISSUER --name "$CLOUDFLARE_WORKER_NAME" --config wrangler.jsonc
-deno run --node-modules-dir=auto -A npm:wrangler@^4.33.2 \
-	secret put JWT_SECRET --name "$CLOUDFLARE_WORKER_NAME" --config wrangler.jsonc
 deno task deploy:cloudflare
 ```
 
@@ -189,6 +223,16 @@ The deployment task requires `CLOUDFLARE_WORKER_NAME`, `CLOUDFLARE_ACCOUNT_ID`, 
 hosted deployment workflow reads the Worker name from a repository variable with the same name. Non-secret runtime
 defaults live in `wrangler.jsonc`. The deploy task intentionally materializes npm dependencies with
 `--node-modules-dir=auto` so Wrangler can bundle modules referenced through the Deno import map.
+
+`ai-disclosure.quantumlab.app` is the public contract. Keep it as a proxied Cloudflare DNS record targeting the
+selected active runtime; changing between Deno Deploy and Cloudflare Workers must not require a Plugin update. This
+design does not require Cloudflare Load Balancer or a gateway Worker.
+
+A live probe on 2026-07-24 confirmed the custom domain is served through the Cloudflare edge. The selected free
+boundary is proxied DNS with Cloudflare's automatic network-level DDoS protection plus the application's method,
+origin, body-size, and timeout limits. There is no paid Load Balancer, gateway Worker, authenticated identity, or
+consistent per-caller rate limit. Publication therefore accepts residual capacity-abuse risk and requires an
+operator to confirm that DNS proxying remains enabled.
 
 ### Self-hosted Deno
 
@@ -220,7 +264,7 @@ Local stdio remains a supported long-term mode for offline operation, local-only
 providers. Register the repository entry point directly:
 
 ```bash
-codex mcp add ai-disclosure-model-context -- \
+codex mcp add ai-disclosure -- \
 	deno run --allow-env --allow-read /absolute/path/to/ai-disclosure/main.ts
 ```
 
@@ -245,8 +289,9 @@ session, thread, sandbox, workspace, Git, or other fields beyond `model` and `re
 The hosted server treats the entire object as sensitive, client-supplied, and untrusted. It validates the object
 and projects only `model` and optional `reasoning_effort` for the lifetime of the request. It does not persist the
 request body or complete metadata, and it does not use the supplied values for authentication, authorization,
-billing, quotas, or policy decisions. In JWT mode, a bearer JWT authenticates access to the service; it does not
-prove that a reported model value is genuine or that the caller is Codex.
+billing, quotas, or policy decisions. In optional JWT deployments, a bearer JWT authenticates access to the
+service; it does not prove that a reported model value is genuine or that the caller is Codex. The public
+production endpoint performs no caller authentication.
 
 Application telemetry is limited to MCP method category, outcome, latency, and normalized availability. It excludes
 authorization values, request bodies, raw model names, complete metadata, session and thread identifiers, workspace
@@ -314,8 +359,9 @@ The server no longer accepts `MCP_AUTH_TOKEN` as hosted configuration. Choose on
 1. Keep access authentication by using the default `AUTH_MODE=jwt`, provisioning `JWT_ISSUER` and a dedicated
    secret-managed `JWT_SECRET`, issuing time-bounded HS256 JWTs, and replacing each client's previous static token
    with an issued compact JWT.
-2. Set `AUTH_MODE=none` explicitly only when a trusted gateway or private deployment boundary already authenticates
-   access. Remove server-side JWT settings and omit client bearer configuration.
+2. Set `AUTH_MODE=none` explicitly for an intentionally public or externally protected endpoint. Remove server-side
+   JWT settings, omit client bearer configuration, and accept that the application cannot identify or quota
+   callers.
 
 Remove obsolete application limiter settings from deployment configuration. Existing stale values are ignored, but
 they no longer provide any protection. If migration must be rolled back, restore the previous application version
@@ -327,13 +373,18 @@ as the old static token.
 The hosted service stores no user or session state, so rollback requires no data migration:
 
 ```bash
-codex mcp remove ai-disclosure-model-context
-codex mcp add ai-disclosure-model-context -- \
+codex mcp remove ai-disclosure
+codex mcp add ai-disclosure -- \
 	deno run --allow-env --allow-read /absolute/path/to/ai-disclosure/main.ts
 ```
 
 Restart Codex and confirm the stdio server with `codex mcp list`. Removing or disabling a hosted deployment can
 happen independently after clients have returned to stdio.
+
+The previous unpublished contract used the server name `coding-agent-model-context` and tool name
+`get_coding_agent_model_context`. Remove that registration before installing this Plugin. There is no compatibility
+alias: the replacement contract is `ai-disclosure/get_current_coding_agent_model`, while the response JSON shape
+and model-free fallback remain unchanged.
 
 ## Development
 

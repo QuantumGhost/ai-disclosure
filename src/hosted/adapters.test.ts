@@ -2,7 +2,7 @@ import { assertEquals, assertThrows } from "@std/assert";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
-import { MODEL_CONTEXT_TOOL_NAME } from "../mcp/protocol.ts";
+import { CURRENT_CODING_AGENT_MODEL_TOOL_NAME } from "../mcp/protocol.ts";
 import { ModelContextSchema, ModelContextStatus } from "../model_context/model_context.ts";
 import { JwtAlgorithm } from "./_auth.ts";
 import { parseHostedRuntimeBindings } from "./_bindings.ts";
@@ -133,7 +133,7 @@ Deno.test("Deno and Cloudflare adapters expose the same hosted MCP behavior", as
 		id: 1,
 		method: "tools/call",
 		params: {
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 			_meta: {},
 		},
@@ -228,7 +228,7 @@ function createToolCall(id: number): JsonValue {
 		id,
 		method: "tools/call",
 		params: {
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 			_meta: {},
 		},

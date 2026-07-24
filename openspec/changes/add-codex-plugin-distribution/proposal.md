@@ -7,7 +7,8 @@ overloaded `model-context` public naming before either the plugin or tool contra
 
 ## What Changes
 
-- Package the `ai-disclosure` skill and a hosted Streamable HTTP MCP declaration as one versioned Codex Plugin.
+- Package the `ai-disclosure` skill and a hosted Streamable HTTP MCP declaration as one versioned Codex Plugin rooted
+  at the isolated `plugins/` directory.
 - **BREAKING** Rename the MCP server configuration and protocol identity from `coding-agent-model-context` to
   `ai-disclosure`.
 - **BREAKING** Rename the public tool from `get_coding_agent_model_context` to
@@ -32,8 +33,8 @@ overloaded `model-context` public naming before either the plugin or tool contra
 
 ## Impact
 
-- Adds Codex Plugin, marketplace, and hosted MCP manifests without bundling application source or requiring Deno on
-  user machines.
+- Adds Codex Plugin, marketplace, and hosted MCP manifests with `plugins/` as the complete distribution boundary,
+  without bundling application source or requiring Deno on user machines.
 - Updates the MCP server identity, tool registration, skill instructions, smoke utilities, tests, and documentation.
 - Requires a stable production hostname and an operator-owned unauthenticated hosted deployment before publishing
   the plugin.

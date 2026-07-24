@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CODEX_TURN_METADATA_KEY, MODEL_CONTEXT_TOOL_NAME } from "../mcp/protocol.ts";
+import { CODEX_TURN_METADATA_KEY, CURRENT_CODING_AGENT_MODEL_TOOL_NAME } from "../mcp/protocol.ts";
 import { type ModelContext, ModelContextSchema } from "../model_context/model_context.ts";
 import { JsonObjectSchema, type JsonValue, JsonValueSchema } from "./_json.ts";
 
@@ -48,7 +48,7 @@ const CompletedCodexToolEventSchema = z.object({
 	item: z.object({
 		type: z.literal("mcp_tool_call"),
 		server: CodexSmokeServerSchema,
-		tool: z.literal(MODEL_CONTEXT_TOOL_NAME),
+		tool: z.literal(CURRENT_CODING_AGENT_MODEL_TOOL_NAME),
 		status: z.literal("completed"),
 		result: z.object({
 			structured_content: ModelContextSchema,
@@ -166,11 +166,11 @@ export function buildCodexSmokeArgs(options: CodexSmokeArgsOptions): string[] {
 		}
 		args.push(
 			"-c",
-			`mcp_servers.${server}.tools.${MODEL_CONTEXT_TOOL_NAME}.approval_mode="approve"`,
+			`mcp_servers.${server}.tools.${CURRENT_CODING_AGENT_MODEL_TOOL_NAME}.approval_mode="approve"`,
 		);
 	}
 	args.push(
-		`Call ${MODEL_CONTEXT_TOOL_NAME} exactly once from each configured MCP server: ` +
+		`Call ${CURRENT_CODING_AGENT_MODEL_TOOL_NAME} exactly once from each configured MCP server: ` +
 			`${CODEX_SMOKE_SERVERS.join(", ")}. Do not call any other tool. ` +
 			"After all three calls complete, return only a JSON object keyed by those server names.",
 	);

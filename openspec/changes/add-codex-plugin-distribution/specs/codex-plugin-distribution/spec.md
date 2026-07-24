@@ -3,7 +3,8 @@
 ### Requirement: Plugin atomically distributes the skill and hosted MCP server
 
 The system SHALL provide a versioned Codex Plugin whose manifest declares both the `ai-disclosure` skill and an
-`ai-disclosure` hosted MCP server configuration.
+`ai-disclosure` hosted MCP server configuration. The isolated `plugins/` directory SHALL be the Plugin root and
+marketplace source.
 
 #### Scenario: Install the plugin from a marketplace
 - **WHEN** a user installs the `ai-disclosure` plugin from a registered marketplace
@@ -65,11 +66,17 @@ NOT install or automatically configure that local server.
 ### Requirement: Distribution contains one canonical policy source
 
 The plugin MUST contain only one maintainable `ai-disclosure` policy source and expose that skill from a canonical
-path that follows Agent Skills directory conventions.
+path at `plugins/skills/ai-disclosure/SKILL.md` that follows Agent Skills directory conventions. The complete Plugin
+root MUST contain only `.codex-plugin/plugin.json`, `.mcp.json`, and `skills/ai-disclosure/SKILL.md`.
 
 #### Scenario: Maintainer changes the disclosure policy
 - **WHEN** a maintainer updates the `ai-disclosure` instructions
 - **THEN** no second independent policy copy requires synchronization
+
+#### Scenario: Marketplace installs the local Plugin source
+- **WHEN** Codex resolves the marketplace source at `./plugins`
+- **THEN** only the three declared Plugin distribution files are copied and repository application or local files
+  remain outside the installation boundary
 
 ### Requirement: Project documents the complete plugin lifecycle
 

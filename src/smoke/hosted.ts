@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CODEX_TURN_METADATA_KEY, MODEL_CONTEXT_TOOL_NAME } from "../mcp/protocol.ts";
+import { CODEX_TURN_METADATA_KEY, CURRENT_CODING_AGENT_MODEL_TOOL_NAME } from "../mcp/protocol.ts";
 import { type ModelContext, ModelContextSchema, ModelContextStatus } from "../model_context/model_context.ts";
 
 const PROTOCOL_VERSION = "2025-06-18";
@@ -232,7 +232,7 @@ function createToolCall(id: number, metadata?: CodexTurnMetadata): ToolCallReque
 		id,
 		method: "tools/call",
 		params: {
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 			_meta: metadata === undefined ? {} : { [CODEX_TURN_METADATA_KEY]: metadata },
 		},

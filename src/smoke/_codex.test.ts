@@ -1,6 +1,10 @@
 import { assertArrayIncludes, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { z } from "zod";
-import { CODEX_TURN_METADATA_KEY, CODEX_TURN_METADATA_SOURCE, MODEL_CONTEXT_TOOL_NAME } from "../mcp/protocol.ts";
+import {
+	CODEX_TURN_METADATA_KEY,
+	CODEX_TURN_METADATA_SOURCE,
+	CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
+} from "../mcp/protocol.ts";
 import { type ModelContext, ModelContextStatus, NO_MODEL_CONTEXT_SOURCE } from "../model_context/model_context.ts";
 import {
 	buildCodexSmokeArgs,
@@ -54,7 +58,7 @@ Deno.test("Codex smoke request rewriting sanitizes batch calls with malformed me
 	const malformedMetadataCall = {
 		...createToolCallRequest(),
 		params: {
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 			_meta: "not-an-object",
 		},
@@ -212,7 +216,7 @@ function createToolCallRequest() {
 		id: 2,
 		method: "tools/call",
 		params: {
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 			_meta: {
 				progressToken: "keep-protocol-metadata",
@@ -233,7 +237,7 @@ function createCodexToolEvent(server: CodexSmokeServer, structuredContent: Model
 		item: {
 			type: "mcp_tool_call",
 			server,
-			tool: MODEL_CONTEXT_TOOL_NAME,
+			tool: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			status: "completed",
 			result: { structured_content: structuredContent },
 			error: null,

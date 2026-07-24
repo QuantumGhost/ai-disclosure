@@ -13,8 +13,8 @@ import {
 import {
 	CODEX_TURN_METADATA_KEY,
 	CODEX_TURN_METADATA_SOURCE,
+	CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 	MODEL_CONTEXT_RESOURCE_URI,
-	MODEL_CONTEXT_TOOL_NAME,
 } from "./protocol.ts";
 
 Deno.test("buildModelContextToolResponse preserves audit fields", () => {
@@ -37,6 +37,25 @@ Deno.test("buildModelContextToolResponse preserves audit fields", () => {
 	});
 });
 
+Deno.test("shared MCP application publishes the AI Disclosure contract", async () => {
+	const server = createModelContextServer({
+		resolver: createHostedModelContextResolver(),
+		includeResource: false,
+	});
+	const client = await connectClient(server);
+
+	try {
+		assertEquals(client.getServerVersion()?.name, "ai-disclosure");
+		const tools = await client.listTools();
+		assertEquals(tools.tools.map((tool: { name: string }) => tool.name), [
+			"get_current_coding_agent_model",
+		]);
+	} finally {
+		await client.close();
+		await server.close();
+	}
+});
+
 Deno.test("shared MCP application resolves request metadata through the tool contract", async () => {
 	const server = createModelContextServer({
 		resolver: createHostedModelContextResolver(),
@@ -46,10 +65,12 @@ Deno.test("shared MCP application resolves request metadata through the tool con
 
 	try {
 		const tools = await client.listTools();
-		assertEquals(tools.tools.map((tool: { name: string }) => tool.name), [MODEL_CONTEXT_TOOL_NAME]);
+		assertEquals(tools.tools.map((tool: { name: string }) => tool.name), [
+			CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
+		]);
 
 		const response = await client.callTool({
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 			_meta: {
 				[CODEX_TURN_METADATA_KEY]: {
@@ -90,7 +111,7 @@ Deno.test("local MCP application retains the model-context resource", async () =
 	try {
 		assertEquals(client.getServerCapabilities()?.resources !== undefined, true);
 		const toolResponse = await client.callTool({
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 		});
 		assertEquals(toolResponse.structuredContent, {

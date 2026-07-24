@@ -2,7 +2,7 @@ import { assertEquals } from "@std/assert";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-import { MODEL_CONTEXT_RESOURCE_URI, MODEL_CONTEXT_TOOL_NAME } from "../../src/mcp/protocol.ts";
+import { CURRENT_CODING_AGENT_MODEL_TOOL_NAME, MODEL_CONTEXT_RESOURCE_URI } from "../../src/mcp/protocol.ts";
 import {
 	ModelContextSchema,
 	ModelContextStatus,
@@ -20,7 +20,7 @@ Deno.test("stdio MCP server serves tool and resource through the root entry poin
 		CODEX_REASONING_LEVEL: "high",
 	}, async (client) => {
 		const toolResponse = await client.callTool({
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 		});
 		assertEquals(toolResponse.structuredContent, {
@@ -49,7 +49,7 @@ Deno.test("stdio MCP server reads JSON environment context without guessing reas
 		CODEX_MODEL_CONTEXT: JSON.stringify({ model: "json-environment-model" }),
 	}, async (client) => {
 		const response = await client.callTool({
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 		});
 		assertEquals(response.structuredContent, {
@@ -65,7 +65,7 @@ Deno.test("stdio MCP server reads JSON environment context without guessing reas
 Deno.test("stdio MCP server preserves unavailable fallback semantics", async () => {
 	await withStdioClient({}, async (client) => {
 		const response = await client.callTool({
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 		});
 		assertEquals(response.structuredContent, {
@@ -81,7 +81,7 @@ Deno.test("stdio MCP server preserves unavailable fallback semantics", async () 
 Deno.test("explicit stdio mode preserves the default startup contract", async () => {
 	await withStdioClient({}, async (client) => {
 		const response = await client.callTool({
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 		});
 		assertEquals(response.structuredContent, {
@@ -99,7 +99,7 @@ Deno.test("stdio MCP server sanitizes malformed JSON environment context", async
 		CODEX_MODEL_CONTEXT: "{malformed-json",
 	}, async (client) => {
 		const response = await client.callTool({
-			name: MODEL_CONTEXT_TOOL_NAME,
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 			arguments: {},
 		});
 		assertEquals(response.structuredContent, {

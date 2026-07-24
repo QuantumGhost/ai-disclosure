@@ -1,7 +1,7 @@
 # Architecture
 
-AI Disclosure combines a policy skill with a small model-context MCP server. The skill defines when and how an AI
-contribution should be disclosed. The server reports explicit Codex model context so the skill can name a model
+AI Disclosure combines a policy skill with a small current-model MCP server. The skill defines when and how an AI
+contribution should be disclosed. The server reports explicit Codex model metadata so the skill can name a model
 without relying on hard-coded defaults or inference.
 
 The MCP application supports two long-term transports:
@@ -33,7 +33,7 @@ cross-cutting tests use public package modules or the root runtime entrypoints.
 | `src/hosted/`        | `deno.ts`, `cloudflare.ts`                 | Hosted HTTP policy plus separate Deno and Cloudflare delivery graphs                                 |
 | `src/process/`       | `main.ts`                                  | Deno process-mode selection, local context fallback, stdio, listener, signal, and lifecycle adapters |
 | `src/deploy/`        | `deno_command.ts`, `cloudflare_command.ts` | Deployment command entrypoints and private argument builders                                         |
-| `src/smoke/`         | `hosted.ts`, `codex.ts`                    | Hosted and Codex smoke command entrypoints and private smoke support                                 |
+| `src/smoke/`         | `hosted.ts`, `codex.ts`, `plugin.ts`       | Hosted, Codex, and Plugin smoke command entrypoints and private smoke support                        |
 | `src/tooling/lint/`  | `plugin.ts`                                | Repository-local lint rules and fixtures                                                             |
 
 Runtime dependencies flow from portable policy toward concrete adapters:
@@ -68,15 +68,36 @@ flowchart LR
 The skill and server have separate responsibilities. The server reports explicit context; the skill decides whether
 and how that context appears in disclosure text.
 
+## Plugin distribution boundary
+
+The Codex Plugin is rooted at `plugins/`, not at the repository root. Its complete recursive file inventory is:
+
+```text
+plugins/.codex-plugin/plugin.json
+plugins/.mcp.json
+plugins/skills/ai-disclosure/SKILL.md
+```
+
+`.agents/plugins/marketplace.json` resolves the local Plugin source as `./plugins`. This physical boundary is a
+security property: installing the Plugin cannot copy application source, ignored environment files, dependency
+trees, coverage profiles, or other repository-local state into the Codex cache.
+
+The Plugin composes two declarations but does not merge their responsibilities. The skill contains disclosure
+policy and calls the `get_current_coding_agent_model` tool when available. The `.mcp.json` entry registers the
+hosted `ai-disclosure` server at the operator-controlled custom domain. Skill discovery or activation has no
+installation side effects; only an explicit user-initiated Plugin installation mutates Codex configuration and
+cache state. Local stdio remains outside this boundary and requires separate manual registration.
+
 ## Transport-neutral application boundary
 
 `src/model_context/model_context.ts` owns portable validation, normalization, states, and the request-oriented
 `ModelContextResolver` contract. It returns `known`, `unknown`, or `unavailable` without guessing missing fields.
 `src/mcp/_request_metadata.ts` projects Codex request metadata into that portable model.
 
-`src/mcp/server.ts` owns MCP tool registration and response construction. It requires an explicit resolver and does
-not import stdio, HTTP, platform bindings, or process lifecycle APIs. Resource registration is configurable because
-the local resource has a different context contract from hosted tool calls.
+`src/mcp/server.ts` owns the `ai-disclosure` server identity, `get_current_coding_agent_model` tool registration,
+and response construction. It requires an explicit resolver and does not import stdio, HTTP, platform bindings, or
+process lifecycle APIs. Resource registration is configurable because the local resource has a different context
+contract from hosted tool calls.
 
 Concrete transport modules compose this shared application:
 
@@ -162,7 +183,11 @@ metadata. `AUTH_MODE` is resolved only during composition: an exhaustive factory
 JWT middleware, and the core handler unconditionally wraps its POST delegate with the resulting common interface.
 The core request path has no mode-specific branch.
 
-None middleware delegates without reading `Authorization`. JWT middleware accepts only HS256, verifies the exact
+None middleware delegates without reading `Authorization`. The production Plugin endpoint intentionally uses this
+mode and is therefore public. The application retains origin, body-size, timeout, and privacy bounds, while the
+proxied Cloudflare DNS boundary supplies network-level DDoS protection and optional bot controls. These controls do
+not provide caller identity, consistent per-user quotas, or a guarantee against capacity abuse; publication
+requires explicit operator acceptance of that residual risk. JWT middleware accepts only HS256, verifies the exact
 configured issuer and a future expiration, then validates decoded claims at the external boundary. A `sub` claim is
 neither required nor propagated. Credentials and claims never enter the MCP application or telemetry.
 
@@ -257,6 +282,10 @@ concurrent isolation, absent session headers, and cold-start, initialize, and to
 `src/smoke/codex.ts` launches a real Codex CLI client with an isolated `temp/codex` home, ephemeral configuration,
 ignored user rules, and a read-only sandbox. A local proxy rewrites only test requests to produce known, unknown,
 and unavailable metadata scenarios. The runner never reads or writes the developer's normal Codex home.
+
+`src/smoke/plugin.ts` installs the repository Marketplace with a temporary Codex home, removes inherited MCP bearer
+credentials, parses the actual `installedPath` reported by Codex, and validates the cached skill and hosted MCP
+declaration. Codex CLI 0.145.0 is the initial Plugin schema and installation baseline.
 
 Deployment definitions are regression-tested so Deno Deploy and Cloudflare select `serverless.ts`, Docker and
 systemd invoke `main.ts serve`, Caddy retains the self-hosted route, and no manifest embeds secrets. A Wrangler

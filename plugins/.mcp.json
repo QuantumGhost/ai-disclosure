@@ -1,0 +1,8 @@
+{
+	"mcpServers": {
+		"ai-disclosure": {
+			"type": "http",
+			"url": "https://ai-disclosure.quantumlab.app/mcp"
+		}
+	}
+}

@@ -80,12 +80,16 @@ period.
    must document that `AUTH_MODE=none` makes the endpoint public and must apply appropriate platform-level abuse
    controls before broad distribution.
 
-6. Use a canonical skill path and isolated distribution verification.
+6. Use `plugins/` as the isolated Plugin root and canonical distribution boundary.
 
-   The canonical policy moves to `skills/ai-disclosure/SKILL.md`; no independently editable root copy remains. The
-   plugin manifest references that skill collection and `.mcp.json`. Tests parse every manifest, verify the exact
-   server and tool names, reject local commands and absolute paths, and run Codex installation with a temporary
-   isolated home. Codex CLI `0.145.0` is the initial schema-validation baseline.
+   The canonical policy moves to `plugins/skills/ai-disclosure/SKILL.md`; no independently editable root copy
+   remains. `plugins/.codex-plugin/plugin.json` references the colocated skill collection and
+   `plugins/.mcp.json`, while `.agents/plugins/marketplace.json` uses the local source `./plugins`. The Plugin root
+   contains exactly those three distribution files, which prevents Codex installation from copying repository
+   source, ignored local configuration, dependencies, or coverage artifacts. Tests parse every manifest, verify the
+   exact server and tool names, reject local commands and absolute paths, assert the complete file inventory, and
+   run Codex installation with a temporary isolated home. Codex CLI `0.145.0` is the initial schema-validation
+   baseline.
 
 ## Risks / Trade-offs
 
@@ -106,14 +110,19 @@ period.
 
 1. Select and verify the stable production hostname and deploy the hosted endpoint with `AUTH_MODE=none`.
 2. Rename the MCP server and tool across implementation, skill instructions, tests, smoke utilities, and docs.
-3. Add the plugin, hosted MCP, and marketplace manifests using the stable URL.
-4. Move the skill to its canonical plugin collection path and remove the legacy root copy.
+3. Add the plugin and hosted MCP manifests under the isolated `plugins/` root and point the marketplace source at
+   `./plugins`.
+4. Move the skill to `plugins/skills/ai-disclosure/SKILL.md` and remove the legacy root copy.
 5. Validate manifests, naming, hosted behavior, and isolated plugin installation.
 6. Replace the current user's old MCP registration with the plugin installation.
 
 Rollback removes the unpublished plugin manifests and restores the previous server/tool identifiers in the single
 controlled client. No persistent data migration is involved.
 
-## Open Questions
+## Operational Release Gate
 
-- Which Cloudflare edge abuse controls will protect the public endpoint before marketplace publication?
+The custom domain was observed behind the Cloudflare edge on 2026-07-24. The selected free boundary uses proxied
+DNS and Cloudflare's automatic network-level DDoS protection together with the application's method, origin,
+request-size, and timeout limits. It deliberately does not add Cloudflare Load Balancer, a gateway Worker, or an
+application-level rate limiter. This leaves unauthenticated capacity abuse as an accepted residual risk. Before
+publication, the operator must confirm that DNS proxying remains enabled and approve that risk explicitly.

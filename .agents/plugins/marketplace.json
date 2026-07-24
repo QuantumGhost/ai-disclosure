@@ -1,0 +1,20 @@
+{
+	"name": "quantumlab",
+	"interface": {
+		"displayName": "QuantumLab"
+	},
+	"plugins": [
+		{
+			"name": "ai-disclosure",
+			"source": {
+				"source": "local",
+				"path": "./plugins"
+			},
+			"policy": {
+				"installation": "AVAILABLE",
+				"authentication": "ON_INSTALL"
+			},
+			"category": "Developer Tools"
+		}
+	]
+}
