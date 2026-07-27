@@ -6,13 +6,13 @@ type CloudflareDeployTarget = {
 	workerName: string;
 };
 
-export function parseCloudflareDeployTarget(environment: CloudflareDeployEnvironment): CloudflareDeployTarget {
-	const workerName = environment.CLOUDFLARE_WORKER_NAME?.trim();
-	if (!workerName) {
-		throw new Error("CLOUDFLARE_WORKER_NAME must be set to a non-empty value.");
-	}
-
-	return { workerName };
+export function parseCloudflareDeployTarget(
+	environment: CloudflareDeployEnvironment,
+): Result<CloudflareDeployTarget, DeploymentConfigFailure> {
+	return parseDeploymentSetting(
+		environment.CLOUDFLARE_WORKER_NAME,
+		DeploymentSetting.CloudflareWorkerName,
+	).map((workerName) => ({ workerName }));
 }
 
 export function buildCloudflareDeployArguments(target: CloudflareDeployTarget): string[] {
@@ -28,3 +28,6 @@ export function buildCloudflareDeployArguments(target: CloudflareDeployTarget): 
 		"wrangler.jsonc",
 	];
 }
+import { type Result } from "neverthrow";
+
+import { type DeploymentConfigFailure, DeploymentSetting, parseDeploymentSetting } from "./_target.ts";

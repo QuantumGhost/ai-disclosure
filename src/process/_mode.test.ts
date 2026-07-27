@@ -1,19 +1,16 @@
-import { assertEquals, assertThrows } from "@std/assert";
+import { assertEquals } from "@std/assert";
+import { err, ok } from "neverthrow";
 
-import { parseProcessMode, ProcessMode, ProcessModeUsageError } from "./_mode.ts";
+import { parseProcessMode, ProcessMode, ProcessModeFailureKind } from "./_mode.ts";
 
 Deno.test("process mode defaults to stdio and accepts each explicit mode", () => {
-	assertEquals(parseProcessMode([]), ProcessMode.Stdio);
-	assertEquals(parseProcessMode([ProcessMode.Stdio]), ProcessMode.Stdio);
-	assertEquals(parseProcessMode([ProcessMode.Serve]), ProcessMode.Serve);
+	assertEquals(parseProcessMode([]), ok(ProcessMode.Stdio));
+	assertEquals(parseProcessMode([ProcessMode.Stdio]), ok(ProcessMode.Stdio));
+	assertEquals(parseProcessMode([ProcessMode.Serve]), ok(ProcessMode.Serve));
 });
 
 Deno.test("process mode rejects unsupported or extra arguments with usage", () => {
 	for (const args of [["unsupported"], ["stdio", "extra"]]) {
-		assertThrows(
-			() => parseProcessMode(args),
-			ProcessModeUsageError,
-			"Usage: deno run [permissions] main.ts [stdio|serve]",
-		);
+		assertEquals(parseProcessMode(args), err({ kind: ProcessModeFailureKind.Usage }));
 	}
 });

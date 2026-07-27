@@ -3,7 +3,7 @@ import {
 	type HostedRuntimeBindings,
 	parseHostedRuntimeBindings,
 } from "./_bindings.ts";
-import type { HostedRuntimeConfig } from "./_config.ts";
+import type { HostedConfigFailure, HostedRuntimeConfig } from "./_config.ts";
 
 type HostedEnvironmentReader = {
 	get(name: string): string | undefined;
@@ -11,7 +11,7 @@ type HostedEnvironmentReader = {
 
 export function readDenoHostedRuntimeConfig(
 	environment: HostedEnvironmentReader,
-): HostedRuntimeConfig {
+): Result<HostedRuntimeConfig, HostedConfigFailure> {
 	const bindings: Record<string, string | undefined> = {};
 	for (const bindingName of HOSTED_RUNTIME_BINDING_NAMES) {
 		bindings[bindingName] = environment.get(bindingName);
@@ -21,6 +21,7 @@ export function readDenoHostedRuntimeConfig(
 
 export function parseCloudflareHostedRuntimeConfig(
 	environment: HostedRuntimeBindings,
-): HostedRuntimeConfig {
+): Result<HostedRuntimeConfig, HostedConfigFailure> {
 	return parseHostedRuntimeBindings(environment);
 }
+import type { Result } from "neverthrow";

@@ -1,6 +1,8 @@
-import { assertEquals, assertThrows } from "@std/assert";
+import { assertEquals } from "@std/assert";
+import { err, ok } from "neverthrow";
 
 import { buildDenoDeployArguments, parseDenoDeployTarget } from "./_deno.ts";
+import { DeploymentConfigFailureKind, DeploymentSetting } from "./_target.ts";
 
 Deno.test("parseDenoDeployTarget normalizes the configured organization and application", () => {
 	assertEquals(
@@ -8,27 +10,30 @@ Deno.test("parseDenoDeployTarget normalizes the configured organization and appl
 			DENO_DEPLOY_ORG: " example-org ",
 			DENO_DEPLOY_APP: " example-app ",
 		}),
-		{
+		ok({
 			org: "example-org",
 			app: "example-app",
-		},
+		}),
 	);
 });
 
 Deno.test("parseDenoDeployTarget rejects missing or empty configuration", () => {
-	assertThrows(
-		() => parseDenoDeployTarget({ DENO_DEPLOY_APP: "example-app" }),
-		Error,
-		"DENO_DEPLOY_ORG must be set to a non-empty value.",
+	assertEquals(
+		parseDenoDeployTarget({ DENO_DEPLOY_APP: "example-app" }),
+		err({
+			kind: DeploymentConfigFailureKind.MissingSetting,
+			setting: DeploymentSetting.DenoDeployOrg,
+		}),
 	);
-	assertThrows(
-		() =>
-			parseDenoDeployTarget({
-				DENO_DEPLOY_ORG: "example-org",
-				DENO_DEPLOY_APP: "  ",
-			}),
-		Error,
-		"DENO_DEPLOY_APP must be set to a non-empty value.",
+	assertEquals(
+		parseDenoDeployTarget({
+			DENO_DEPLOY_ORG: "example-org",
+			DENO_DEPLOY_APP: "  ",
+		}),
+		err({
+			kind: DeploymentConfigFailureKind.MissingSetting,
+			setting: DeploymentSetting.DenoDeployApp,
+		}),
 	);
 });
 

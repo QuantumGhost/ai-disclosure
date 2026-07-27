@@ -1,4 +1,5 @@
-import { errors, jwtVerify } from "jose";
+import { errors, jwtVerify, type JWTVerifyOptions, type JWTVerifyResult } from "jose";
+import { err, errAsync, ok, type Result, ResultAsync } from "neverthrow";
 import { z } from "zod";
 
 import { AuthMode, type HostedRuntimeConfig } from "./_config.ts";
@@ -22,69 +23,110 @@ const VerifiedJwtClaimsSchema = z.object({
 	iss: z.string(),
 	exp: z.number().finite(),
 });
+const ExpectedJwtVerificationFailureSchema = z.union([
+	z.instanceof(errors.JOSEAlgNotAllowed),
+	z.instanceof(errors.JWSInvalid),
+	z.instanceof(errors.JWSSignatureVerificationFailed),
+	z.instanceof(errors.JWTInvalid),
+	z.instanceof(errors.JWTClaimValidationFailed),
+	z.instanceof(errors.JWTExpired),
+]);
 
 type HostedPostHandler<TResult> = (request: Request) => Promise<TResult>;
+type AuthenticatedHostedPostHandler<TResult> = (
+	request: Request,
+) => ResultAsync<TResult, AuthenticationFailure>;
 
 export interface AuthenticationMiddleware {
-	<TResult>(next: HostedPostHandler<TResult>): HostedPostHandler<TResult>;
+	<TResult>(next: HostedPostHandler<TResult>): AuthenticatedHostedPostHandler<TResult>;
 }
 
-type AuthenticationMiddlewareFactory = (config: HostedRuntimeConfig) => AuthenticationMiddleware;
+export enum AuthenticationFailureKind {
+	AuthenticationRequired = "authentication_required",
+}
+
+export type AuthenticationFailure = {
+	kind: AuthenticationFailureKind.AuthenticationRequired;
+};
+
+export type JwtVerificationAdapter = (
+	token: string,
+	secret: Uint8Array,
+	options: JWTVerifyOptions,
+) => Promise<JWTVerifyResult>;
+
+type AuthenticationMiddlewareFactory = (
+	config: HostedRuntimeConfig,
+	verifyJwt: JwtVerificationAdapter,
+) => AuthenticationMiddleware;
+
+const verifyJwt: JwtVerificationAdapter = (token, secret, options) => jwtVerify(token, secret, options);
 
 const AUTHENTICATION_MIDDLEWARE_FACTORIES = {
-	[AuthMode.None]: (_config) => createNoneAuthenticationMiddleware(),
-	[AuthMode.Jwt]: (config) => createJwtAuthenticationMiddleware(JwtAuthenticationConfigSchema.parse(config)),
+	[AuthMode.None]: (_config, _verifyJwt) => createNoneAuthenticationMiddleware(),
+	[AuthMode.Jwt]: (config, verificationAdapter) =>
+		createJwtAuthenticationMiddleware(JwtAuthenticationConfigSchema.parse(config), verificationAdapter),
 } satisfies Record<AuthMode, AuthenticationMiddlewareFactory>;
 
-export class AuthenticationRequiredError extends Error {
-	constructor() {
-		super("Authentication required.");
-		this.name = "AuthenticationRequiredError";
-	}
-}
-
-export function createAuthenticationMiddleware(config: HostedRuntimeConfig): AuthenticationMiddleware {
-	return AUTHENTICATION_MIDDLEWARE_FACTORIES[config.authMode](config);
+export function createAuthenticationMiddleware(
+	config: HostedRuntimeConfig,
+	verificationAdapter: JwtVerificationAdapter = verifyJwt,
+): AuthenticationMiddleware {
+	return AUTHENTICATION_MIDDLEWARE_FACTORIES[config.authMode](config, verificationAdapter);
 }
 
 function createNoneAuthenticationMiddleware(): AuthenticationMiddleware {
-	return function wrap<TResult>(next: HostedPostHandler<TResult>): HostedPostHandler<TResult> {
-		return next;
+	return function wrap<TResult>(next: HostedPostHandler<TResult>): AuthenticatedHostedPostHandler<TResult> {
+		return (request) => ResultAsync.fromSafePromise(next(request));
 	};
 }
 
-function createJwtAuthenticationMiddleware(config: JwtAuthenticationConfig): AuthenticationMiddleware {
+function createJwtAuthenticationMiddleware(
+	config: JwtAuthenticationConfig,
+	verificationAdapter: JwtVerificationAdapter,
+): AuthenticationMiddleware {
 	const secret = new TextEncoder().encode(config.jwtSecret);
 
-	return function wrap<TResult>(next: HostedPostHandler<TResult>): HostedPostHandler<TResult> {
-		return async (request: Request): Promise<TResult> => {
-			const token = readBearerToken(request.headers.get("authorization"));
-			try {
-				const verifiedJwt = await jwtVerify(token, secret, {
+	return function wrap<TResult>(next: HostedPostHandler<TResult>): AuthenticatedHostedPostHandler<TResult> {
+		return (request) => {
+			const tokenResult = readBearerToken(request.headers.get("authorization"));
+			if (tokenResult.isErr()) {
+				return errAsync(tokenResult.error);
+			}
+
+			return ResultAsync.fromPromise(
+				verificationAdapter(tokenResult.value, secret, {
 					algorithms: [JwtAlgorithm.Hs256],
 					issuer: config.jwtIssuer,
 					requiredClaims: ["iss", "exp"],
-				});
-				VerifiedJwtClaimsSchema.parse(verifiedJwt.payload);
-			} catch (error) {
-				if (error instanceof errors.JOSEError || error instanceof z.ZodError) {
-					throw new AuthenticationRequiredError();
-				}
-				throw error;
-			}
-			return await next(request);
+				}),
+				(error) => {
+					const expectedFailure = ExpectedJwtVerificationFailureSchema.safeParse(error);
+					if (expectedFailure.success) {
+						return authenticationRequired();
+					}
+					throw error;
+				},
+			).andThen((verifiedJwt) => {
+				const claimsResult = VerifiedJwtClaimsSchema.safeParse(verifiedJwt.payload);
+				return claimsResult.success ? ok(undefined) : err(authenticationRequired());
+			}).andThen(() => ResultAsync.fromSafePromise(next(request)));
 		};
 	};
 }
 
-function readBearerToken(authorizationHeader: string | null): string {
+function readBearerToken(authorizationHeader: string | null): Result<string, AuthenticationFailure> {
 	if (authorizationHeader === null || !authorizationHeader.startsWith(BEARER_PREFIX)) {
-		throw new AuthenticationRequiredError();
+		return err(authenticationRequired());
 	}
 
 	const token = authorizationHeader.slice(BEARER_PREFIX.length);
 	if (token.length === 0) {
-		throw new AuthenticationRequiredError();
+		return err(authenticationRequired());
 	}
-	return token;
+	return ok(token);
+}
+
+function authenticationRequired(): AuthenticationFailure {
+	return { kind: AuthenticationFailureKind.AuthenticationRequired };
 }

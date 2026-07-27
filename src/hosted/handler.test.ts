@@ -1,5 +1,6 @@
 import { assertEquals } from "@std/assert";
 import { SignJWT } from "jose";
+import { ResultAsync } from "neverthrow";
 import { z } from "zod";
 
 import {
@@ -13,17 +14,29 @@ import {
 	ModelContextSchema,
 	ModelContextStatus,
 } from "../model_context/model_context.ts";
-import { type AuthenticationMiddleware, JwtAlgorithm } from "./_auth.ts";
-import { AuthMode, parseHostedRuntimeConfig } from "./_config.ts";
+import {
+	AuthenticationFailureKind,
+	type AuthenticationMiddleware,
+	createAuthenticationMiddleware,
+	JwtAlgorithm,
+} from "./_auth.ts";
+import {
+	AuthMode,
+	type HostedRuntimeConfig,
+	type HostedRuntimeConfigInput,
+	parseHostedRuntimeConfig,
+} from "./_config.ts";
 import {
 	createConfiguredHostedRequestHandler,
 	createHostedRequestHandler,
 	HEALTH_PATH,
 	HostedProbeStatus,
 	MCP_PATH,
+	projectHostedFailure,
 	READINESS_PATH,
 } from "./_handler.ts";
-import { type HostedTelemetryEvent, HostedTelemetryMethod } from "./_telemetry.ts";
+import { HostedRequestFailureKind } from "./_request.ts";
+import { type HostedTelemetryEvent, HostedTelemetryMethod, HostedTelemetryOutcome } from "./_telemetry.ts";
 
 type JsonPrimitive = boolean | number | string | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -49,6 +62,81 @@ const ToolResponseSchema = z.object({
 });
 const BatchToolResponseSchema = z.array(ToolResponseSchema);
 
+Deno.test("hosted failure projection preserves exact response and telemetry contracts", async () => {
+	const cases = [
+		{
+			failure: { kind: AuthenticationFailureKind.AuthenticationRequired },
+			status: 401,
+			message: "Authentication required.",
+			outcome: HostedTelemetryOutcome.Unauthorized,
+			wwwAuthenticate: "Bearer",
+		},
+		{
+			failure: { kind: HostedRequestFailureKind.ForbiddenOrigin },
+			status: 403,
+			message: "Origin is not allowed.",
+			outcome: HostedTelemetryOutcome.ForbiddenOrigin,
+		},
+		{
+			failure: { kind: HostedRequestFailureKind.InvalidContentLength },
+			status: 400,
+			message: "Request body is not valid JSON.",
+			outcome: HostedTelemetryOutcome.InvalidRequest,
+		},
+		{
+			failure: { kind: HostedRequestFailureKind.InvalidJson },
+			status: 400,
+			message: "Request body is not valid JSON.",
+			outcome: HostedTelemetryOutcome.InvalidRequest,
+		},
+		{
+			failure: { kind: HostedRequestFailureKind.InvalidMcpRequest },
+			status: 400,
+			message: "Request body is not valid JSON.",
+			outcome: HostedTelemetryOutcome.InvalidRequest,
+		},
+		{
+			failure: { kind: HostedRequestFailureKind.MissingBody },
+			status: 400,
+			message: "Request body is not valid JSON.",
+			outcome: HostedTelemetryOutcome.InvalidRequest,
+		},
+		{
+			failure: { kind: HostedRequestFailureKind.RequestBodyTooLarge },
+			status: 413,
+			message: "Request body is too large.",
+			outcome: HostedTelemetryOutcome.RequestTooLarge,
+		},
+		{
+			failure: { kind: HostedRequestFailureKind.TimedOut },
+			status: 504,
+			message: "Request execution timed out.",
+			outcome: HostedTelemetryOutcome.TimedOut,
+		},
+		{
+			failure: { kind: HostedRequestFailureKind.ClientCancelled },
+			status: 499,
+			message: "Client closed the request.",
+			outcome: HostedTelemetryOutcome.InvalidRequest,
+		},
+	] as const;
+
+	for (const projectionCase of cases) {
+		const result = projectHostedFailure(projectionCase.failure);
+		assertEquals(result.response.status, projectionCase.status);
+		assertEquals(
+			JsonRpcErrorResponseSchema.parse(await result.response.json()).error.message,
+			projectionCase.message,
+		);
+		assertEquals(result.outcome, projectionCase.outcome);
+		assertEquals(result.method, HostedTelemetryMethod.Unknown);
+		assertEquals(
+			result.response.headers.get("www-authenticate"),
+			"wwwAuthenticate" in projectionCase ? projectionCase.wwwAuthenticate : null,
+		);
+	}
+});
+
 Deno.test("hosted handler exposes health checks and rejects stateless session methods", async () => {
 	const handler = createTestHandler();
 
@@ -73,13 +161,14 @@ Deno.test("hosted handler exposes health checks and rejects stateless session me
 Deno.test("hosted handler composes an injected authentication middleware", async () => {
 	let middlewareCalls = 0;
 	const authenticationMiddleware: AuthenticationMiddleware = (next) => {
-		return async (request) => {
-			middlewareCalls += 1;
-			return await next(request);
-		};
+		return (request) =>
+			ResultAsync.fromSafePromise((async () => {
+				middlewareCalls += 1;
+				return await next(request);
+			})());
 	};
 	const options = {
-		config: parseHostedRuntimeConfig({ authMode: AuthMode.None }),
+		config: parseTestHostedRuntimeConfig({ authMode: AuthMode.None }),
 		authenticationMiddleware,
 	};
 	const handler = createHostedRequestHandler(options);
@@ -142,11 +231,11 @@ Deno.test("hosted handler rejects JSON that is not a JSON-RPC message before dis
 
 Deno.test("hosted handler sanitizes unexpected application errors", async () => {
 	const authenticationMiddleware: AuthenticationMiddleware = (_next) => {
-		return (_request) => Promise.reject(new Error("sensitive middleware failure"));
+		return (_request) => ResultAsync.fromSafePromise(Promise.reject(new Error("sensitive middleware failure")));
 	};
 	const handler = createHostedRequestHandler({
 		authenticationMiddleware,
-		config: parseHostedRuntimeConfig({ authMode: AuthMode.None }),
+		config: parseTestHostedRuntimeConfig({ authMode: AuthMode.None }),
 	});
 
 	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high")));
@@ -154,9 +243,35 @@ Deno.test("hosted handler sanitizes unexpected application errors", async () => 
 	assertEquals(JsonRpcErrorResponseSchema.parse(await response.json()).error.message, "Internal server error.");
 });
 
+Deno.test("hosted handler preserves unknown verifier failures for the outer exception boundary", async () => {
+	const events: HostedTelemetryEvent[] = [];
+	const config = parseTestHostedRuntimeConfig({
+		authMode: AuthMode.Jwt,
+		jwtIssuer: JWT_ISSUER,
+		jwtSecret: JWT_SECRET,
+	});
+	const handler = createHostedRequestHandler({
+		authenticationMiddleware: createAuthenticationMiddleware(
+			config,
+			() => Promise.reject(new Error("sensitive verifier failure")),
+		),
+		config,
+		telemetry: {
+			record(event): void {
+				events.push(event);
+			},
+		},
+	});
+
+	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high")));
+	assertEquals(response.status, 500);
+	assertEquals(JsonRpcErrorResponseSchema.parse(await response.json()).error.message, "Internal server error.");
+	assertEquals(events.map((event) => event.outcome), [HostedTelemetryOutcome.InternalError]);
+});
+
 Deno.test("none authentication middleware accepts absent and malformed credentials", async () => {
 	const handler = createConfiguredHostedRequestHandler({
-		config: parseHostedRuntimeConfig({ authMode: AuthMode.None }),
+		config: parseTestHostedRuntimeConfig({ authMode: AuthMode.None }),
 	});
 
 	assertEquals(
@@ -313,7 +428,7 @@ Deno.test("hosted handler preserves JSON-RPC batch dispatch", async () => {
 
 Deno.test("hosted handler enforces request size without application rate limiting", async () => {
 	const sizeHandler = createConfiguredHostedRequestHandler({
-		config: parseHostedRuntimeConfig({
+		config: parseTestHostedRuntimeConfig({
 			jwtIssuer: JWT_ISSUER,
 			jwtSecret: JWT_SECRET,
 			maxRequestBytes: "1024",
@@ -329,7 +444,7 @@ Deno.test("hosted handler enforces request size without application rate limitin
 	assertEquals(oversizedResponse.status, 413);
 
 	const repeatedRequestHandler = createConfiguredHostedRequestHandler({
-		config: parseHostedRuntimeConfig({
+		config: parseTestHostedRuntimeConfig({
 			jwtIssuer: JWT_ISSUER,
 			jwtSecret: JWT_SECRET,
 		}),
@@ -356,7 +471,7 @@ Deno.test("hosted handler times out work and propagates cancellation", async () 
 		},
 	};
 	const handler = createConfiguredHostedRequestHandler({
-		config: parseHostedRuntimeConfig({
+		config: parseTestHostedRuntimeConfig({
 			jwtIssuer: JWT_ISSUER,
 			jwtSecret: JWT_SECRET,
 			requestTimeoutMs: "100",
@@ -382,7 +497,7 @@ Deno.test("hosted handler releases request work when the client disconnects", as
 		},
 	};
 	const handler = createConfiguredHostedRequestHandler({
-		config: parseHostedRuntimeConfig({
+		config: parseTestHostedRuntimeConfig({
 			jwtIssuer: JWT_ISSUER,
 			jwtSecret: JWT_SECRET,
 		}),
@@ -469,13 +584,21 @@ type CreateTestHandlerOptions = {
 
 function createTestHandler(options: CreateTestHandlerOptions = {}) {
 	return createConfiguredHostedRequestHandler({
-		config: parseHostedRuntimeConfig({
+		config: parseTestHostedRuntimeConfig({
 			jwtIssuer: JWT_ISSUER,
 			jwtSecret: JWT_SECRET,
 			allowedOrigins: options.allowedOrigins,
 		}),
 		telemetry: options.telemetry,
 	});
+}
+
+function parseTestHostedRuntimeConfig(input: HostedRuntimeConfigInput): HostedRuntimeConfig {
+	const configResult = parseHostedRuntimeConfig(input);
+	if (configResult.isErr()) {
+		throw new Error("Expected valid hosted test configuration.");
+	}
+	return configResult.value;
 }
 
 type JwtFixtureOptions = {

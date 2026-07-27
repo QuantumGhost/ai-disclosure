@@ -188,6 +188,25 @@ Deno.test("self-hosted Deno entry point rejects invalid listener ports", async (
 	assertStringIncludes(new TextDecoder().decode(output.stderr), "PORT must be an integer between 0 and 65535.");
 });
 
+Deno.test("self-hosted Deno entry point reports invalid hosted configuration before listening", async () => {
+	const output = await new Deno.Command(Deno.execPath(), {
+		args: ["run", "--allow-env", "--allow-net", "main.ts", "serve"],
+		stdout: "piped",
+		stderr: "piped",
+		clearEnv: true,
+		env: createIsolatedEnvironment({
+			AUTH_MODE: "unsupported",
+			PORT: "0",
+		}),
+	}).output();
+
+	assertEquals(output.code, 1);
+	assertEquals(
+		new TextDecoder().decode(output.stderr),
+		"Hosted configuration setting authMode is invalid.\n",
+	);
+});
+
 Deno.test("process entry point rejects unsupported modes before starting a transport", async () => {
 	const output = await new Deno.Command(Deno.execPath(), {
 		args: ["run", "--allow-env", "--allow-net", "main.ts", "unsupported"],

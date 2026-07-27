@@ -1,10 +1,13 @@
-import { assertEquals, assertThrows } from "@std/assert";
+import { assertEquals } from "@std/assert";
+import { err, ok } from "neverthrow";
 
 import {
 	AuthMode,
 	BooleanEnvironmentValue,
 	DEFAULT_MAX_REQUEST_BYTES,
 	DEFAULT_REQUEST_TIMEOUT_MS,
+	HostedConfigFailureKind,
+	HostedConfigSetting,
 	parseHostedRuntimeConfig,
 } from "./_config.ts";
 
@@ -18,15 +21,18 @@ Deno.test("parseHostedRuntimeConfig defaults to JWT authentication", () => {
 		jwtSecret: JWT_SECRET,
 	};
 
-	assertEquals(parseHostedRuntimeConfig(input), {
-		authMode: AuthMode.Jwt,
-		jwtIssuer: JWT_ISSUER,
-		jwtSecret: JWT_SECRET,
-		allowedOrigins: [],
-		maxRequestBytes: DEFAULT_MAX_REQUEST_BYTES,
-		requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
-		telemetryEnabled: true,
-	});
+	assertEquals(
+		parseHostedRuntimeConfig(input),
+		ok({
+			authMode: AuthMode.Jwt,
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: JWT_SECRET,
+			allowedOrigins: [],
+			maxRequestBytes: DEFAULT_MAX_REQUEST_BYTES,
+			requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+			telemetryEnabled: true,
+		}),
+	);
 });
 
 Deno.test("parseHostedRuntimeConfig normalizes explicit JWT configuration", () => {
@@ -40,15 +46,18 @@ Deno.test("parseHostedRuntimeConfig normalizes explicit JWT configuration", () =
 		telemetryEnabled: BooleanEnvironmentValue.False,
 	};
 
-	assertEquals(parseHostedRuntimeConfig(input), {
-		authMode: AuthMode.Jwt,
-		jwtIssuer: JWT_ISSUER,
-		jwtSecret: JWT_SECRET,
-		allowedOrigins: ["https://example.com", "https://admin.example.com:8443"],
-		maxRequestBytes: 32768,
-		requestTimeoutMs: 2500,
-		telemetryEnabled: false,
-	});
+	assertEquals(
+		parseHostedRuntimeConfig(input),
+		ok({
+			authMode: AuthMode.Jwt,
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: JWT_SECRET,
+			allowedOrigins: ["https://example.com", "https://admin.example.com:8443"],
+			maxRequestBytes: 32768,
+			requestTimeoutMs: 2500,
+			telemetryEnabled: false,
+		}),
+	);
 });
 
 Deno.test("parseHostedRuntimeConfig accepts none mode without JWT configuration", () => {
@@ -57,13 +66,16 @@ Deno.test("parseHostedRuntimeConfig accepts none mode without JWT configuration"
 		allowedOrigins: "",
 	};
 
-	assertEquals(parseHostedRuntimeConfig(input), {
-		authMode: AuthMode.None,
-		allowedOrigins: [],
-		maxRequestBytes: DEFAULT_MAX_REQUEST_BYTES,
-		requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
-		telemetryEnabled: true,
-	});
+	assertEquals(
+		parseHostedRuntimeConfig(input),
+		ok({
+			authMode: AuthMode.None,
+			allowedOrigins: [],
+			maxRequestBytes: DEFAULT_MAX_REQUEST_BYTES,
+			requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+			telemetryEnabled: true,
+		}),
+	);
 });
 
 Deno.test("parseHostedRuntimeConfig omits stale JWT strings in none mode", () => {
@@ -74,41 +86,42 @@ Deno.test("parseHostedRuntimeConfig omits stale JWT strings in none mode", () =>
 		allowedOrigins: "",
 	};
 
-	assertEquals(parseHostedRuntimeConfig(input), {
-		authMode: AuthMode.None,
-		allowedOrigins: [],
-		maxRequestBytes: DEFAULT_MAX_REQUEST_BYTES,
-		requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
-		telemetryEnabled: true,
-	});
+	assertEquals(
+		parseHostedRuntimeConfig(input),
+		ok({
+			authMode: AuthMode.None,
+			allowedOrigins: [],
+			maxRequestBytes: DEFAULT_MAX_REQUEST_BYTES,
+			requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+			telemetryEnabled: true,
+		}),
+	);
 });
 
 Deno.test("parseHostedRuntimeConfig rejects missing or invalid JWT configuration", () => {
-	assertThrows(() => parseHostedRuntimeConfig({}), Error, "jwtIssuer");
-	assertThrows(
-		() => parseHostedRuntimeConfig({ allowedOrigins: "", jwtIssuer: JWT_ISSUER }),
-		Error,
-		"jwtSecret",
+	assertEquals(
+		parseHostedRuntimeConfig({}),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.JwtIssuer }),
 	);
-	assertThrows(
-		() =>
-			parseHostedRuntimeConfig({
-				allowedOrigins: "",
-				jwtIssuer: ` ${JWT_ISSUER}`,
-				jwtSecret: JWT_SECRET,
-			}),
-		Error,
-		"jwtIssuer",
+	assertEquals(
+		parseHostedRuntimeConfig({ allowedOrigins: "", jwtIssuer: JWT_ISSUER }),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.JwtSecret }),
 	);
-	assertThrows(
-		() =>
-			parseHostedRuntimeConfig({
-				allowedOrigins: "",
-				jwtIssuer: JWT_ISSUER,
-				jwtSecret: "too-short",
-			}),
-		Error,
-		"jwtSecret",
+	assertEquals(
+		parseHostedRuntimeConfig({
+			allowedOrigins: "",
+			jwtIssuer: ` ${JWT_ISSUER}`,
+			jwtSecret: JWT_SECRET,
+		}),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.JwtIssuer }),
+	);
+	assertEquals(
+		parseHostedRuntimeConfig({
+			allowedOrigins: "",
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: "too-short",
+		}),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.JwtSecret }),
 	);
 });
 
@@ -118,7 +131,10 @@ Deno.test("parseHostedRuntimeConfig rejects unsupported authentication modes", (
 		allowedOrigins: "",
 	};
 
-	assertThrows(() => parseHostedRuntimeConfig(input), Error, "authMode");
+	assertEquals(
+		parseHostedRuntimeConfig(input),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.AuthMode }),
+	);
 });
 
 Deno.test("parseHostedRuntimeConfig rejects invalid origins and request bounds", () => {
@@ -128,19 +144,20 @@ Deno.test("parseHostedRuntimeConfig rejects invalid origins and request bounds",
 		jwtSecret: JWT_SECRET,
 	};
 
-	assertThrows(
-		() => parseHostedRuntimeConfig({ ...jwtInput, allowedOrigins: "file:///tmp/test" }),
-		Error,
-		"allowedOrigins",
+	assertEquals(
+		parseHostedRuntimeConfig({ ...jwtInput, allowedOrigins: "file:///tmp/test" }),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.AllowedOrigins }),
 	);
-	assertThrows(
-		() => parseHostedRuntimeConfig({ ...jwtInput, maxRequestBytes: "0" }),
-		Error,
-		"maxRequestBytes",
+	assertEquals(
+		parseHostedRuntimeConfig({ ...jwtInput, maxRequestBytes: "0" }),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.MaxRequestBytes }),
 	);
-	assertThrows(
-		() => parseHostedRuntimeConfig({ ...jwtInput, requestTimeoutMs: "not-a-number" }),
-		Error,
-		"requestTimeoutMs",
+	assertEquals(
+		parseHostedRuntimeConfig({ ...jwtInput, requestTimeoutMs: "not-a-number" }),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.RequestTimeoutMs }),
+	);
+	assertEquals(
+		parseHostedRuntimeConfig({ ...jwtInput, telemetryEnabled: "invalid" }),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.TelemetryEnabled }),
 	);
 });

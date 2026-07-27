@@ -1,4 +1,6 @@
-import { createDenoHostedRequestHandler } from "../hosted/deno.ts";
+import { err, ok, type Result } from "neverthrow";
+
+import { createDenoHostedRequestHandler, formatDenoHostedConfigFailure } from "../hosted/deno.ts";
 
 const DEFAULT_HOST = "0.0.0.0";
 const DEFAULT_PORT = 8000;
@@ -7,31 +9,43 @@ type HostedEnvironmentReader = {
 	get(name: string): string | undefined;
 };
 
-type SelfHostedListenerConfig = {
+export type SelfHostedListenerConfig = {
 	hostname: string;
 	port: number;
 };
 
+export enum ListenerConfigFailureKind {
+	InvalidPort = "invalid_port",
+}
+
+export type ListenerConfigFailure = {
+	kind: ListenerConfigFailureKind.InvalidPort;
+};
+
 export function readSelfHostedListenerConfig(
 	environment: HostedEnvironmentReader = Deno.env,
-): SelfHostedListenerConfig {
+): Result<SelfHostedListenerConfig, ListenerConfigFailure> {
 	const rawPort = environment.get("PORT");
 	const port = rawPort === undefined ? DEFAULT_PORT : Number(rawPort);
 	if (!Number.isInteger(port) || port < 0 || port > 65_535) {
-		throw new Error("PORT must be an integer between 0 and 65535.");
+		return err({ kind: ListenerConfigFailureKind.InvalidPort });
 	}
 
-	return {
+	return ok({
 		hostname: environment.get("MCP_HOST") ?? DEFAULT_HOST,
 		port,
-	};
+	});
 }
 
 export async function startSelfHostedDenoServer(
+	listenerConfig: SelfHostedListenerConfig,
 	environment: HostedEnvironmentReader = Deno.env,
 ): Promise<void> {
-	const listenerConfig = readSelfHostedListenerConfig(environment);
-	const requestHandler = createDenoHostedRequestHandler(environment);
+	const requestHandlerResult = createDenoHostedRequestHandler(environment);
+	if (requestHandlerResult.isErr()) {
+		console.error(formatDenoHostedConfigFailure(requestHandlerResult.error));
+		Deno.exit(1);
+	}
 	const shutdownController = new AbortController();
 	const removeSignalListeners = registerShutdownSignals(shutdownController);
 
@@ -39,7 +53,7 @@ export async function startSelfHostedDenoServer(
 		const server = Deno.serve({
 			...listenerConfig,
 			signal: shutdownController.signal,
-		}, requestHandler);
+		}, requestHandlerResult.value);
 		await server.finished;
 	} finally {
 		removeSignalListeners();

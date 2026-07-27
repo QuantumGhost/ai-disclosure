@@ -30,7 +30,7 @@ cross-cutting tests use public package modules or the root runtime entrypoints.
 | -------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `src/model_context/` | `model_context.ts`                         | Portable model-context states, schemas, normalization, and resolver contracts                        |
 | `src/mcp/`           | `server.ts`                                | Portable MCP tool/resource composition and request-metadata projection                               |
-| `src/hosted/`        | `deno.ts`, `cloudflare.ts`                 | Hosted HTTP policy plus separate Deno and Cloudflare delivery graphs                                 |
+| `src/hosted/`        | `config.ts`, `deno.ts`, `cloudflare.ts`    | Hosted configuration failures, HTTP policy, and separate Deno and Cloudflare delivery graphs         |
 | `src/process/`       | `main.ts`                                  | Deno process-mode selection, local context fallback, stdio, listener, signal, and lifecycle adapters |
 | `src/deploy/`        | `deno_command.ts`, `cloudflare_command.ts` | Deployment command entrypoints and private argument builders                                         |
 | `src/smoke/`         | `hosted.ts`, `codex.ts`, `plugin.ts`       | Hosted, Codex, and Plugin smoke command entrypoints and private smoke support                        |
@@ -224,6 +224,7 @@ logs so reverse-proxy defaults do not widen the data boundary.
 
 ## Hosted configuration boundary
 
+`src/hosted/config.ts` exposes the hosted configuration failure contract required by composition callers.
 `src/hosted/_config.ts` is the only source of application-level hosted defaults and validation. It defines the
 `none | jwt` authentication discriminant, conditional JWT settings, allowed origins, request size, request timeout,
 and sanitized telemetry policy. JWT is the fail-closed default. JWT mode requires `JWT_ISSUER` and `JWT_SECRET`;

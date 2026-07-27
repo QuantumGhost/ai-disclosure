@@ -1,3 +1,7 @@
+import { type Result } from "neverthrow";
+
+import { type DeploymentConfigFailure, DeploymentSetting, parseDeploymentSetting } from "./_target.ts";
+
 type DenoDeployEnvironment = {
 	DENO_DEPLOY_ORG?: string;
 	DENO_DEPLOY_APP?: string;
@@ -8,11 +12,15 @@ type DenoDeployTarget = {
 	app: string;
 };
 
-export function parseDenoDeployTarget(environment: DenoDeployEnvironment): DenoDeployTarget {
-	return {
-		org: requireNonEmptyValue(environment.DENO_DEPLOY_ORG, "DENO_DEPLOY_ORG"),
-		app: requireNonEmptyValue(environment.DENO_DEPLOY_APP, "DENO_DEPLOY_APP"),
-	};
+export function parseDenoDeployTarget(
+	environment: DenoDeployEnvironment,
+): Result<DenoDeployTarget, DeploymentConfigFailure> {
+	return parseDeploymentSetting(environment.DENO_DEPLOY_ORG, DeploymentSetting.DenoDeployOrg).andThen((org) =>
+		parseDeploymentSetting(environment.DENO_DEPLOY_APP, DeploymentSetting.DenoDeployApp).map((app) => ({
+			org,
+			app,
+		}))
+	);
 }
 
 export function buildDenoDeployArguments(target: DenoDeployTarget): string[] {
@@ -29,13 +37,4 @@ export function buildDenoDeployArguments(target: DenoDeployTarget): string[] {
 		"deno.jsonc",
 		".",
 	];
-}
-
-function requireNonEmptyValue(value: string | undefined, name: keyof DenoDeployEnvironment): string {
-	const normalizedValue = value?.trim();
-	if (!normalizedValue) {
-		throw new Error(`${name} must be set to a non-empty value.`);
-	}
-
-	return normalizedValue;
 }

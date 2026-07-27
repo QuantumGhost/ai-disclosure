@@ -1,12 +1,19 @@
-import { assertEquals, assertThrows } from "@std/assert";
+import { assertEquals } from "@std/assert";
 import { SignJWT } from "jose";
+import { err, ok } from "neverthrow";
 import { z } from "zod";
 
 import { CURRENT_CODING_AGENT_MODEL_TOOL_NAME } from "../mcp/protocol.ts";
 import { ModelContextSchema, ModelContextStatus } from "../model_context/model_context.ts";
 import { JwtAlgorithm } from "./_auth.ts";
 import { parseHostedRuntimeBindings } from "./_bindings.ts";
-import { AuthMode, BooleanEnvironmentValue } from "./_config.ts";
+import {
+	AuthMode,
+	BooleanEnvironmentValue,
+	HostedConfigBinding,
+	HostedConfigFailureKind,
+	HostedConfigSetting,
+} from "./_config.ts";
 import { MCP_PATH } from "./_handler.ts";
 import { parseCloudflareHostedRuntimeConfig, readDenoHostedRuntimeConfig } from "./_runtime_config.ts";
 import {
@@ -57,15 +64,18 @@ Deno.test("Deno and Cloudflare bindings produce identical hosted runtime configu
 	const cloudflareConfig = parseCloudflareHostedRuntimeConfig(BINDINGS);
 
 	assertEquals(denoConfig, cloudflareConfig);
-	assertEquals(denoConfig, {
-		authMode: AuthMode.Jwt,
-		jwtIssuer: JWT_ISSUER,
-		jwtSecret: JWT_SECRET,
-		allowedOrigins: ["https://example.com"],
-		maxRequestBytes: 32768,
-		requestTimeoutMs: 2500,
-		telemetryEnabled: false,
-	});
+	assertEquals(
+		denoConfig,
+		ok({
+			authMode: AuthMode.Jwt,
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: JWT_SECRET,
+			allowedOrigins: ["https://example.com"],
+			maxRequestBytes: 32768,
+			requestTimeoutMs: 2500,
+			telemetryEnabled: false,
+		}),
+	);
 });
 
 Deno.test("hosted bindings apply defaults and reject non-string values", () => {
@@ -74,7 +84,7 @@ Deno.test("hosted bindings apply defaults and reject non-string values", () => {
 			JWT_ISSUER,
 			JWT_SECRET,
 		}),
-		{
+		ok({
 			authMode: AuthMode.Jwt,
 			jwtIssuer: JWT_ISSUER,
 			jwtSecret: JWT_SECRET,
@@ -82,23 +92,23 @@ Deno.test("hosted bindings apply defaults and reject non-string values", () => {
 			maxRequestBytes: 65_536,
 			requestTimeoutMs: 5_000,
 			telemetryEnabled: true,
-		},
+		}),
 	);
-	assertThrows(
-		() =>
-			parseHostedRuntimeBindings({
-				AUTH_MODE: AuthMode.Jwt,
-				JWT_ISSUER,
-				JWT_SECRET,
-				MCP_MAX_REQUEST_BYTES: 65_536,
-			}),
-		TypeError,
-		"MCP_MAX_REQUEST_BYTES must be a string.",
+	assertEquals(
+		parseHostedRuntimeBindings({
+			AUTH_MODE: AuthMode.Jwt,
+			JWT_ISSUER,
+			JWT_SECRET,
+			MCP_MAX_REQUEST_BYTES: 65_536,
+		}),
+		err({
+			kind: HostedConfigFailureKind.InvalidBinding,
+			binding: HostedConfigBinding.MaxRequestBytes,
+		}),
 	);
-	assertThrows(
-		() => parseHostedRuntimeBindings({ MCP_AUTH_TOKEN: "legacy-static-token" }),
-		Error,
-		"jwtIssuer",
+	assertEquals(
+		parseHostedRuntimeBindings({ MCP_AUTH_TOKEN: "legacy-static-token" }),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.JwtIssuer }),
 	);
 });
 
@@ -111,22 +121,48 @@ Deno.test("none-mode bindings omit JWT and legacy rate-limit settings", () => {
 			MCP_RATE_LIMIT_REQUESTS: "1",
 			MCP_RATE_LIMIT_WINDOW_MS: "1000",
 		}),
-		{
+		ok({
 			authMode: AuthMode.None,
 			allowedOrigins: [],
 			maxRequestBytes: 65_536,
 			requestTimeoutMs: 5_000,
 			telemetryEnabled: true,
-		},
+		}),
+	);
+});
+
+Deno.test("invalid Deno configuration returns a structured factory failure", () => {
+	assertEquals(
+		createDenoHostedRequestHandler(createEnvironmentReader({ AUTH_MODE: "unsupported" }), NOOP_TELEMETRY),
+		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.AuthMode }),
+	);
+});
+
+Deno.test("invalid Cloudflare configuration fails closed with a sanitized response", async () => {
+	const worker = createCloudflareWorker({ telemetry: NOOP_TELEMETRY });
+	const response = await worker.fetch(
+		createMcpRequest(createToolCall(1)),
+		{ AUTH_MODE: "unsupported" },
+		TEST_EXECUTION_CONTEXT,
+	);
+
+	assertEquals(response.status, 500);
+	assertEquals(
+		await response.text(),
+		JSON.stringify({
+			jsonrpc: "2.0",
+			error: { code: -32000, message: "Internal server error." },
+			id: null,
+		}),
 	);
 });
 
 Deno.test("Deno and Cloudflare adapters expose the same hosted MCP behavior", async () => {
-	const denoHandler = createDenoHostedRequestHandler({
+	const denoHandler = createTestDenoHandler({
 		get(name: string): string | undefined {
 			return BINDINGS[name];
 		},
-	}, NOOP_TELEMETRY);
+	});
 	const cloudflareWorker = createCloudflareWorker({ telemetry: NOOP_TELEMETRY });
 	const requestBody = {
 		jsonrpc: "2.0",
@@ -153,7 +189,7 @@ Deno.test("Deno and Cloudflare adapters expose the same hosted MCP behavior", as
 
 Deno.test("Deno and Cloudflare adapters default to JWT authentication", async () => {
 	const bindings = { JWT_ISSUER, JWT_SECRET };
-	const denoHandler = createDenoHostedRequestHandler(createEnvironmentReader(bindings), NOOP_TELEMETRY);
+	const denoHandler = createTestDenoHandler(createEnvironmentReader(bindings));
 	const cloudflareWorker = createCloudflareWorker({ telemetry: NOOP_TELEMETRY });
 	const requestBody = createToolCall(1);
 
@@ -166,7 +202,7 @@ Deno.test("Deno and Cloudflare adapters default to JWT authentication", async ()
 
 Deno.test("Deno and Cloudflare adapters accept credential-free requests in none mode", async () => {
 	const bindings = { AUTH_MODE: AuthMode.None };
-	const denoHandler = createDenoHostedRequestHandler(createEnvironmentReader(bindings), NOOP_TELEMETRY);
+	const denoHandler = createTestDenoHandler(createEnvironmentReader(bindings));
 	const cloudflareWorker = createCloudflareWorker({ telemetry: NOOP_TELEMETRY });
 	const requestBody = createToolCall(1);
 
@@ -220,6 +256,16 @@ function createEnvironmentReader(bindings: Record<string, string>): { get(name: 
 			return bindings[name];
 		},
 	};
+}
+
+function createTestDenoHandler(
+	environment: { get(name: string): string | undefined },
+): (request: Request) => Promise<Response> {
+	const handlerResult = createDenoHostedRequestHandler(environment, NOOP_TELEMETRY);
+	if (handlerResult.isErr()) {
+		throw new Error("Expected valid Deno hosted configuration.");
+	}
+	return handlerResult.value;
 }
 
 function createToolCall(id: number): JsonValue {

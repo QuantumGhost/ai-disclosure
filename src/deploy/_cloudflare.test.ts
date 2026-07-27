@@ -1,24 +1,30 @@
-import { assertEquals, assertThrows } from "@std/assert";
+import { assertEquals } from "@std/assert";
+import { err, ok } from "neverthrow";
 
 import { buildCloudflareDeployArguments, parseCloudflareDeployTarget } from "./_cloudflare.ts";
+import { DeploymentConfigFailureKind, DeploymentSetting } from "./_target.ts";
 
 Deno.test("parseCloudflareDeployTarget normalizes the configured Worker name", () => {
 	assertEquals(
 		parseCloudflareDeployTarget({ CLOUDFLARE_WORKER_NAME: " example-worker " }),
-		{ workerName: "example-worker" },
+		ok({ workerName: "example-worker" }),
 	);
 });
 
 Deno.test("parseCloudflareDeployTarget rejects a missing or empty Worker name", () => {
-	assertThrows(
-		() => parseCloudflareDeployTarget({}),
-		Error,
-		"CLOUDFLARE_WORKER_NAME must be set to a non-empty value.",
+	assertEquals(
+		parseCloudflareDeployTarget({}),
+		err({
+			kind: DeploymentConfigFailureKind.MissingSetting,
+			setting: DeploymentSetting.CloudflareWorkerName,
+		}),
 	);
-	assertThrows(
-		() => parseCloudflareDeployTarget({ CLOUDFLARE_WORKER_NAME: "  " }),
-		Error,
-		"CLOUDFLARE_WORKER_NAME must be set to a non-empty value.",
+	assertEquals(
+		parseCloudflareDeployTarget({ CLOUDFLARE_WORKER_NAME: "  " }),
+		err({
+			kind: DeploymentConfigFailureKind.MissingSetting,
+			setting: DeploymentSetting.CloudflareWorkerName,
+		}),
 	);
 });
 

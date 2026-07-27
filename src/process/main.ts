@@ -1,20 +1,45 @@
-import { parseProcessMode, ProcessMode, ProcessModeUsageError } from "./_mode.ts";
-import { startSelfHostedDenoServer } from "./_serve.ts";
+import { parseProcessMode, ProcessMode, type ProcessModeFailure, ProcessModeFailureKind } from "./_mode.ts";
+import {
+	type ListenerConfigFailure,
+	ListenerConfigFailureKind,
+	readSelfHostedListenerConfig,
+	startSelfHostedDenoServer,
+} from "./_serve.ts";
 import { startModelContextServer } from "./_stdio.ts";
 
+const PROCESS_MODE_USAGE = "Usage: deno run [permissions] main.ts [stdio|serve]";
+const INVALID_PORT_MESSAGE = "PORT must be an integer between 0 and 65535.";
+
 export async function startProcessRuntime(args: readonly string[] = Deno.args): Promise<void> {
-	try {
-		const mode = parseProcessMode(args);
-		if (mode === ProcessMode.Stdio) {
-			await startModelContextServer();
-		} else {
-			await startSelfHostedDenoServer();
-		}
-	} catch (error) {
-		if (error instanceof ProcessModeUsageError) {
-			console.error(error.message);
+	const modeResult = parseProcessMode(args);
+	if (modeResult.isErr()) {
+		exitForProcessModeFailure(modeResult.error);
+	}
+
+	if (modeResult.value === ProcessMode.Stdio) {
+		await startModelContextServer();
+		return;
+	}
+
+	const listenerConfigResult = readSelfHostedListenerConfig();
+	if (listenerConfigResult.isErr()) {
+		exitForListenerConfigFailure(listenerConfigResult.error);
+	}
+	await startSelfHostedDenoServer(listenerConfigResult.value);
+}
+
+function exitForProcessModeFailure(failure: ProcessModeFailure): never {
+	switch (failure.kind) {
+		case ProcessModeFailureKind.Usage:
+			console.error(PROCESS_MODE_USAGE);
 			Deno.exit(64);
-		}
-		throw error;
+	}
+}
+
+function exitForListenerConfigFailure(failure: ListenerConfigFailure): never {
+	switch (failure.kind) {
+		case ListenerConfigFailureKind.InvalidPort:
+			console.error(INVALID_PORT_MESSAGE);
+			Deno.exit(1);
 	}
 }

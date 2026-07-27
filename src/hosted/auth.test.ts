@@ -1,8 +1,19 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import { SignJWT } from "jose";
+import { err, ok, type ResultAsync } from "neverthrow";
 
-import { AuthenticationRequiredError, createAuthenticationMiddleware, JwtAlgorithm } from "./_auth.ts";
-import { AuthMode, parseHostedRuntimeConfig } from "./_config.ts";
+import {
+	type AuthenticationFailure,
+	AuthenticationFailureKind,
+	createAuthenticationMiddleware,
+	JwtAlgorithm,
+} from "./_auth.ts";
+import {
+	AuthMode,
+	type HostedRuntimeConfig,
+	type HostedRuntimeConfigInput,
+	parseHostedRuntimeConfig,
+} from "./_config.ts";
 
 const JWT_ISSUER = "https://issuer.example";
 const JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes";
@@ -10,26 +21,23 @@ const WRONG_JWT_SECRET = "wrong-jwt-secret-with-at-least-32-bytes";
 const JWT_SECRET_BYTES = new TextEncoder().encode(JWT_SECRET);
 
 Deno.test("none authentication middleware delegates without credentials", async () => {
-	const middleware = createAuthenticationMiddleware(parseHostedRuntimeConfig({ authMode: AuthMode.None }));
-	const handler = middleware((_request) => Promise.resolve(new Response("accepted", { status: 202 })));
+	const middleware = createAuthenticationMiddleware(parseTestHostedRuntimeConfig({ authMode: AuthMode.None }));
+	const handler = middleware((_request) => Promise.resolve("accepted"));
 
-	const response = await handler(
+	const result = await handler(
 		new Request("https://mcp.example/mcp", {
 			headers: { authorization: "not-a-bearer-token" },
 		}),
 	);
 
-	assertEquals(response.status, 202);
-	assertEquals(await response.text(), "accepted");
+	assertEquals(result, ok("accepted"));
 });
 
 Deno.test("JWT authentication middleware delegates for a valid token without sub", async () => {
 	const token = await createJwt({ issuer: JWT_ISSUER, expiresAt: futureExpiration() });
 	const handler = createJwtHandler();
 
-	const response = await handler(createRequest(token));
-
-	assertEquals(response.status, 204);
+	assertEquals(await handler(createRequest(token)), ok("accepted"));
 });
 
 Deno.test("JWT authentication middleware ignores a valid sub claim", async () => {
@@ -40,13 +48,17 @@ Deno.test("JWT authentication middleware ignores a valid sub claim", async () =>
 	});
 	const handler = createJwtHandler();
 
-	assertEquals((await handler(createRequest(token))).status, 204);
+	assertEquals(await handler(createRequest(token)), ok("accepted"));
 });
 
 Deno.test("JWT authentication middleware rejects missing and malformed bearer credentials", async () => {
 	const handler = createJwtHandler();
 
 	await assertAuthenticationRejected(() => handler(new Request("https://mcp.example/mcp")));
+	await assertAuthenticationRejected(() =>
+		handler(new Request("https://mcp.example/mcp", { headers: { authorization: "Basic token" } }))
+	);
+	await assertAuthenticationRejected(() => handler(createRequest("")));
 	await assertAuthenticationRejected(() => handler(createRequest("not-a-jwt")));
 });
 
@@ -87,14 +99,43 @@ Deno.test("JWT authentication middleware requires a future expiration", async ()
 	await assertAuthenticationRejected(() => createJwtHandler()(createRequest(expired)));
 });
 
-function createJwtHandler(): (request: Request) => Promise<Response> {
-	const config = parseHostedRuntimeConfig({
+Deno.test("JWT authentication middleware rejects invalid claim types", async () => {
+	const invalidExpiration = await createJwt({
+		issuer: JWT_ISSUER,
+		invalidExpiration: true,
+	});
+
+	await assertAuthenticationRejected(() => createJwtHandler()(createRequest(invalidExpiration)));
+});
+
+Deno.test("JWT authentication middleware preserves unknown verifier failures", async () => {
+	const middleware = createAuthenticationMiddleware(
+		parseTestHostedRuntimeConfig({
+			authMode: AuthMode.Jwt,
+			jwtIssuer: JWT_ISSUER,
+			jwtSecret: JWT_SECRET,
+		}),
+		() => Promise.reject(new Error("sensitive verifier failure")),
+	);
+	const handler = middleware((_request) => Promise.resolve("accepted"));
+
+	await assertRejects(
+		async () => {
+			await handler(createRequest("syntactically-valid-token"));
+		},
+		Error,
+		"sensitive verifier failure",
+	);
+});
+
+function createJwtHandler() {
+	const config = parseTestHostedRuntimeConfig({
 		authMode: AuthMode.Jwt,
 		jwtIssuer: JWT_ISSUER,
 		jwtSecret: JWT_SECRET,
 	});
 	const middleware = createAuthenticationMiddleware(config);
-	return middleware((_request) => Promise.resolve(new Response(null, { status: 204 })));
+	return middleware((_request) => Promise.resolve("accepted"));
 }
 
 function createRequest(token: string): Request {
@@ -107,14 +148,16 @@ type JwtFixtureOptions = {
 	algorithm?: JwtAlgorithm;
 	issuer: string;
 	expiresAt?: number;
+	invalidExpiration?: boolean;
 	secret?: string;
 	subject?: string;
 };
 
 async function createJwt(options: JwtFixtureOptions): Promise<string> {
-	let token = new SignJWT({}).setProtectedHeader({ alg: options.algorithm ?? JwtAlgorithm.Hs256 })
+	let token = new SignJWT(options.invalidExpiration === true ? { exp: Number.NaN } : {})
+		.setProtectedHeader({ alg: options.algorithm ?? JwtAlgorithm.Hs256 })
 		.setIssuer(options.issuer);
-	if (options.expiresAt !== undefined) {
+	if (options.expiresAt !== undefined && options.invalidExpiration !== true) {
 		token = token.setExpirationTime(options.expiresAt);
 	}
 	if (options.subject !== undefined) {
@@ -129,6 +172,19 @@ function futureExpiration(): number {
 	return Math.floor(Date.now() / 1_000) + 60;
 }
 
-async function assertAuthenticationRejected(operation: () => Promise<Response>): Promise<void> {
-	await assertRejects(operation, AuthenticationRequiredError, "Authentication required.");
+async function assertAuthenticationRejected(
+	operation: () => ResultAsync<string, AuthenticationFailure>,
+): Promise<void> {
+	assertEquals(
+		await operation(),
+		err({ kind: AuthenticationFailureKind.AuthenticationRequired }),
+	);
+}
+
+function parseTestHostedRuntimeConfig(input: HostedRuntimeConfigInput): HostedRuntimeConfig {
+	const configResult = parseHostedRuntimeConfig(input);
+	if (configResult.isErr()) {
+		throw new Error("Expected valid hosted test configuration.");
+	}
+	return configResult.value;
 }

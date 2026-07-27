@@ -1,4 +1,14 @@
+import { err, ok, type Result } from "neverthrow";
 import { z } from "zod";
+
+import { type HostedConfigFailure, HostedConfigFailureKind, HostedConfigSetting } from "./config.ts";
+
+export {
+	HostedConfigBinding,
+	type HostedConfigFailure,
+	HostedConfigFailureKind,
+	HostedConfigSetting,
+} from "./config.ts";
 
 export const DEFAULT_MAX_REQUEST_BYTES = 64 * 1024;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 5_000;
@@ -83,6 +93,37 @@ const HostedRuntimeConfigSchema = z.object({
 );
 
 export type HostedRuntimeConfig = z.infer<typeof HostedRuntimeConfigSchema>;
-export function parseHostedRuntimeConfig(input: HostedRuntimeConfigInput): HostedRuntimeConfig {
-	return HostedRuntimeConfigSchema.parse(input);
+export function parseHostedRuntimeConfig(
+	input: HostedRuntimeConfigInput,
+): Result<HostedRuntimeConfig, HostedConfigFailure> {
+	const parsedConfig = HostedRuntimeConfigSchema.safeParse(input);
+	if (parsedConfig.success) {
+		return ok(parsedConfig.data);
+	}
+
+	return err({
+		kind: HostedConfigFailureKind.InvalidSetting,
+		setting: parseHostedConfigSetting(parsedConfig.error.issues[0]?.path[0]),
+	});
+}
+
+function parseHostedConfigSetting(issuePath: string | number | undefined): HostedConfigSetting {
+	switch (issuePath) {
+		case HostedConfigSetting.AllowedOrigins:
+			return HostedConfigSetting.AllowedOrigins;
+		case HostedConfigSetting.AuthMode:
+			return HostedConfigSetting.AuthMode;
+		case HostedConfigSetting.JwtIssuer:
+			return HostedConfigSetting.JwtIssuer;
+		case HostedConfigSetting.JwtSecret:
+			return HostedConfigSetting.JwtSecret;
+		case HostedConfigSetting.MaxRequestBytes:
+			return HostedConfigSetting.MaxRequestBytes;
+		case HostedConfigSetting.RequestTimeoutMs:
+			return HostedConfigSetting.RequestTimeoutMs;
+		case HostedConfigSetting.TelemetryEnabled:
+			return HostedConfigSetting.TelemetryEnabled;
+	}
+
+	throw new Error("Hosted runtime schema produced an unrecognized issue path.");
 }

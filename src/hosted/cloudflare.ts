@@ -1,5 +1,9 @@
 import type { HostedRuntimeBindings } from "./_bindings.ts";
-import { createConfiguredHostedRequestHandler, type HostedRequestHandler } from "./_handler.ts";
+import {
+	createConfiguredHostedRequestHandler,
+	createHostedInternalErrorResponse,
+	type HostedRequestHandler,
+} from "./_handler.ts";
 import { parseCloudflareHostedRuntimeConfig } from "./_runtime_config.ts";
 import { createJsonTelemetrySink, type TelemetrySink } from "./_telemetry.ts";
 
@@ -31,10 +35,16 @@ export function createCloudflareWorker(options: CloudflareWorkerOptions = {}): C
 			environment: CloudflareHostedEnvironment,
 			_executionContext: CloudflareExecutionContext,
 		): Promise<Response> {
-			requestHandler ??= createConfiguredHostedRequestHandler({
-				config: parseCloudflareHostedRuntimeConfig(environment),
-				telemetry: options.telemetry ?? createJsonTelemetrySink(),
-			});
+			if (requestHandler === undefined) {
+				const configResult = parseCloudflareHostedRuntimeConfig(environment);
+				if (configResult.isErr()) {
+					return Promise.resolve(createHostedInternalErrorResponse());
+				}
+				requestHandler = createConfiguredHostedRequestHandler({
+					config: configResult.value,
+					telemetry: options.telemetry ?? createJsonTelemetrySink(),
+				});
+			}
 			return requestHandler(request);
 		},
 	};

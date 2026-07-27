@@ -21,6 +21,16 @@ const WranglerConfigSchema = z.object({
 	}).passthrough(),
 }).passthrough();
 
+Deno.test("contributor guidance shares the explicit-error policy without Node compatibility", async () => {
+	const contributorGuidance = await Deno.readTextFile("CONTRIBUTING.md");
+	const wranglerConfig = WranglerConfigSchema.parse(JSON.parse(await Deno.readTextFile("wrangler.jsonc")));
+
+	assertEquals(await Deno.readLink("AGENTS.md"), "CONTRIBUTING.md");
+	assertStringIncludes(contributorGuidance, "ResultAsync");
+	assertStringIncludes(contributorGuidance, "unknown exceptions");
+	assertEquals(JSON.stringify(wranglerConfig).includes("nodejs_compat"), false);
+});
+
 Deno.test("deployment manifests use only the process and serverless entrypoints without embedded secrets", async () => {
 	const denoConfigText = await Deno.readTextFile("deno.jsonc");
 	const denoConfig = DenoConfigSchema.parse(JSON.parse(denoConfigText));

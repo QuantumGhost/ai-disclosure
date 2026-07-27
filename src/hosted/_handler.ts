@@ -1,6 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
-import { z } from "zod";
+import { err, ok, type Result, type ResultAsync } from "neverthrow";
 
 import {
 	createHostedModelContextResolver,
@@ -10,8 +9,9 @@ import {
 } from "../model_context/model_context.ts";
 import { createModelContextServer } from "../mcp/server.ts";
 import {
+	type AuthenticationFailure,
+	AuthenticationFailureKind,
 	type AuthenticationMiddleware,
-	AuthenticationRequiredError,
 	createAuthenticationMiddleware,
 } from "./_auth.ts";
 import {
@@ -21,6 +21,16 @@ import {
 	type TelemetrySink,
 } from "./_telemetry.ts";
 import type { HostedRuntimeConfig } from "./_config.ts";
+import {
+	type HostedRequestFailure,
+	HostedRequestFailureKind,
+	parseContentLength,
+	raceWithAbort,
+	readAbortFailure,
+	readMcpRequest,
+	requestAbortReason,
+	validateOrigin,
+} from "./_request.ts";
 
 export const MCP_PATH = "/mcp";
 export const HEALTH_PATH = "/healthz";
@@ -30,19 +40,6 @@ export enum HostedProbeStatus {
 	Ok = "ok",
 	Ready = "ready",
 }
-
-const SUPPORTED_HOSTED_TELEMETRY_METHODS = new Set<HostedTelemetryMethod>([
-	HostedTelemetryMethod.Initialize,
-	HostedTelemetryMethod.NotificationsInitialized,
-	HostedTelemetryMethod.ToolsList,
-	HostedTelemetryMethod.ToolsCall,
-]);
-const SupportedHostedTelemetryMethodSchema = z.nativeEnum(HostedTelemetryMethod).refine((method) =>
-	SUPPORTED_HOSTED_TELEMETRY_METHODS.has(method)
-);
-const McpRequestBodySchema = JSONRPCMessageSchema.or(JSONRPCMessageSchema.array());
-
-type McpRequestBody = JSONRPCMessage | JSONRPCMessage[];
 
 type HostedRequestHandlerOptions = {
 	authenticationMiddleware: AuthenticationMiddleware;
@@ -55,11 +52,6 @@ type ConfiguredHostedRequestHandlerOptions = Omit<HostedRequestHandlerOptions, "
 
 export type HostedRequestHandler = (request: Request) => Promise<Response>;
 
-type ParsedMcpRequest = {
-	body: McpRequestBody;
-	method: HostedTelemetryMethod;
-};
-
 type JsonResponseBody =
 	| { status: HostedProbeStatus }
 	| {
@@ -71,14 +63,16 @@ type JsonResponseBody =
 		id: null;
 	};
 
-type HandlerResult = {
+export type HandlerResult = {
 	response: Response;
 	outcome: HostedTelemetryOutcome;
 	method: HostedTelemetryMethod;
 	availability?: ModelContextStatus;
 };
 
-type AuthenticatedMcpPostHandler = (request: Request) => Promise<HandlerResult>;
+type AuthenticatedMcpPostHandler = (
+	request: Request,
+) => ResultAsync<Result<HandlerResult, HostedRequestFailure>, AuthenticationFailure>;
 
 export function createConfiguredHostedRequestHandler(
 	options: ConfiguredHostedRequestHandlerOptions,
@@ -137,74 +131,39 @@ type HandleMcpPostOptions = {
 async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 	const startedAt = performance.now();
 	const requestAbortController = new AbortController();
-	let timedOut = false;
 	const timeoutId = setTimeout(() => {
-		timedOut = true;
 		requestAbortController.abort(new DOMException("Hosted MCP request timed out.", "TimeoutError"));
 	}, options.config.requestTimeoutMs);
 	const abortFromClient = () => requestAbortController.abort(requestAbortReason(options.request.signal));
 	options.request.signal.addEventListener("abort", abortFromClient, { once: true });
+	if (options.request.signal.aborted) {
+		abortFromClient();
+	}
 
 	let handlerResult: HandlerResult;
 	let allowedOrigin: string | null = null;
 	try {
-		const origin = validateOrigin(options.request.headers.get("origin"), options.config.allowedOrigins);
-		if (!origin.allowed) {
-			handlerResult = {
-				response: jsonErrorResponse(403, "Origin is not allowed."),
-				outcome: HostedTelemetryOutcome.ForbiddenOrigin,
-				method: HostedTelemetryMethod.Unknown,
-			};
+		const originResult = validateOrigin(options.request.headers.get("origin"), options.config.allowedOrigins);
+		if (originResult.isErr()) {
+			handlerResult = projectHostedFailure(originResult.error);
 		} else {
-			allowedOrigin = origin.value;
+			allowedOrigin = originResult.value;
 			const controlledRequest = new Request(options.request, {
 				signal: requestAbortController.signal,
 			});
-			handlerResult = await options.authenticatedMcpPost(controlledRequest);
+			const authenticationResult = await options.authenticatedMcpPost(controlledRequest);
+			handlerResult = requestAbortController.signal.aborted
+				? projectHostedFailure(readAbortFailure(requestAbortController.signal))
+				: consumeAuthenticationResult(authenticationResult);
 		}
-	} catch (error) {
-		if (timedOut) {
-			handlerResult = {
-				response: jsonErrorResponse(504, "Request execution timed out."),
-				outcome: HostedTelemetryOutcome.TimedOut,
-				method: HostedTelemetryMethod.Unknown,
-			};
-		} else if (options.request.signal.aborted) {
-			handlerResult = {
-				response: jsonErrorResponse(499, "Client closed the request."),
-				outcome: HostedTelemetryOutcome.InvalidRequest,
-				method: HostedTelemetryMethod.Unknown,
-			};
-		} else if (error instanceof AuthenticationRequiredError) {
-			handlerResult = {
-				response: jsonErrorResponse(401, "Authentication required.", {
-					"www-authenticate": "Bearer",
-				}),
-				outcome: HostedTelemetryOutcome.Unauthorized,
-				method: HostedTelemetryMethod.Unknown,
-			};
-		} else if (error instanceof RequestBodyTooLargeError) {
-			handlerResult = {
-				response: jsonErrorResponse(413, "Request body is too large."),
-				outcome: HostedTelemetryOutcome.RequestTooLarge,
-				method: HostedTelemetryMethod.Unknown,
-			};
-		} else if (
-			error instanceof SyntaxError || error instanceof InvalidContentLengthError ||
-			error instanceof InvalidMcpRequestError
-		) {
-			handlerResult = {
-				response: jsonErrorResponse(400, "Request body is not valid JSON."),
-				outcome: HostedTelemetryOutcome.InvalidRequest,
-				method: HostedTelemetryMethod.Unknown,
-			};
-		} else {
-			handlerResult = {
-				response: jsonErrorResponse(500, "Internal server error."),
+	} catch (_error) {
+		handlerResult = requestAbortController.signal.aborted
+			? projectHostedFailure(readAbortFailure(requestAbortController.signal))
+			: {
+				response: createHostedInternalErrorResponse(),
 				outcome: HostedTelemetryOutcome.InternalError,
 				method: HostedTelemetryMethod.Unknown,
 			};
-		}
 	} finally {
 		clearTimeout(timeoutId);
 		options.request.signal.removeEventListener("abort", abortFromClient);
@@ -213,23 +172,90 @@ async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 	return await finalizeResponse(handlerResult, startedAt, options, allowedOrigin);
 }
 
+function consumeAuthenticationResult(
+	authenticationResult: Result<Result<HandlerResult, HostedRequestFailure>, AuthenticationFailure>,
+): HandlerResult {
+	if (authenticationResult.isErr()) {
+		return projectHostedFailure(authenticationResult.error);
+	}
+	return authenticationResult.value.isErr()
+		? projectHostedFailure(authenticationResult.value.error)
+		: authenticationResult.value.value;
+}
+
+export function projectHostedFailure(
+	failure: AuthenticationFailure | HostedRequestFailure,
+): HandlerResult {
+	switch (failure.kind) {
+		case AuthenticationFailureKind.AuthenticationRequired:
+			return {
+				response: jsonErrorResponse(401, "Authentication required.", {
+					"www-authenticate": "Bearer",
+				}),
+				outcome: HostedTelemetryOutcome.Unauthorized,
+				method: HostedTelemetryMethod.Unknown,
+			};
+		case HostedRequestFailureKind.ForbiddenOrigin:
+			return {
+				response: jsonErrorResponse(403, "Origin is not allowed."),
+				outcome: HostedTelemetryOutcome.ForbiddenOrigin,
+				method: HostedTelemetryMethod.Unknown,
+			};
+		case HostedRequestFailureKind.RequestBodyTooLarge:
+			return {
+				response: jsonErrorResponse(413, "Request body is too large."),
+				outcome: HostedTelemetryOutcome.RequestTooLarge,
+				method: HostedTelemetryMethod.Unknown,
+			};
+		case HostedRequestFailureKind.TimedOut:
+			return {
+				response: jsonErrorResponse(504, "Request execution timed out."),
+				outcome: HostedTelemetryOutcome.TimedOut,
+				method: HostedTelemetryMethod.Unknown,
+			};
+		case HostedRequestFailureKind.ClientCancelled:
+			return {
+				response: jsonErrorResponse(499, "Client closed the request."),
+				outcome: HostedTelemetryOutcome.InvalidRequest,
+				method: HostedTelemetryMethod.Unknown,
+			};
+		case HostedRequestFailureKind.InvalidContentLength:
+		case HostedRequestFailureKind.InvalidJson:
+		case HostedRequestFailureKind.InvalidMcpRequest:
+		case HostedRequestFailureKind.MissingBody:
+			return {
+				response: jsonErrorResponse(400, "Request body is not valid JSON."),
+				outcome: HostedTelemetryOutcome.InvalidRequest,
+				method: HostedTelemetryMethod.Unknown,
+			};
+	}
+}
+
 type HandleAuthenticatedMcpPostOptions = {
 	request: Request;
 	config: HostedRuntimeConfig;
 	resolver: ModelContextResolver;
 };
 
-async function handleAuthenticatedMcpPost(options: HandleAuthenticatedMcpPostOptions): Promise<HandlerResult> {
-	const declaredLength = parseContentLength(options.request.headers.get("content-length"));
-	if (declaredLength !== null && declaredLength > options.config.maxRequestBytes) {
-		return {
-			response: jsonErrorResponse(413, "Request body is too large."),
-			outcome: HostedTelemetryOutcome.RequestTooLarge,
-			method: HostedTelemetryMethod.Unknown,
-		};
+async function handleAuthenticatedMcpPost(
+	options: HandleAuthenticatedMcpPostOptions,
+): Promise<Result<HandlerResult, HostedRequestFailure>> {
+	if (options.request.signal.aborted) {
+		return err(readAbortFailure(options.request.signal));
+	}
+	const declaredLengthResult = parseContentLength(options.request.headers.get("content-length"));
+	if (declaredLengthResult.isErr()) {
+		return err(declaredLengthResult.error);
+	}
+	if (declaredLengthResult.value !== null && declaredLengthResult.value > options.config.maxRequestBytes) {
+		return err({ kind: HostedRequestFailureKind.RequestBodyTooLarge });
 	}
 
-	const parsedRequest = await readMcpRequest(options.request, options.config.maxRequestBytes);
+	const parsedRequestResult = await readMcpRequest(options.request, options.config.maxRequestBytes);
+	if (parsedRequestResult.isErr()) {
+		return err(parsedRequestResult.error);
+	}
+	const parsedRequest = parsedRequestResult.value;
 	let availability: ModelContextStatus | undefined;
 	const requestResolver: ModelContextResolver = {
 		async resolve(requestContext?: ModelContext, signal?: AbortSignal) {
@@ -249,16 +275,20 @@ async function handleAuthenticatedMcpPost(options: HandleAuthenticatedMcpPostOpt
 			enableJsonResponse: true,
 		});
 		await server.connect(transport);
-		const transportResponse = await raceWithAbort<Response>(
+		const transportResult = await raceWithAbort<Response>(
 			transport.handleRequest(options.request, { parsedBody: parsedRequest.body }),
 			options.request.signal,
 		);
-		return {
+		if (transportResult.isErr()) {
+			return err(transportResult.error);
+		}
+		const transportResponse = transportResult.value;
+		return ok({
 			response: transportResponse,
 			outcome: classifyTransportOutcome(transportResponse),
 			method: parsedRequest.method,
 			availability,
-		};
+		});
 	} finally {
 		await server.close();
 	}
@@ -283,112 +313,10 @@ async function finalizeResponse(
 	return withCors(result.response, allowedOrigin);
 }
 
-function validateOrigin(
-	originHeader: string | null,
-	allowedOrigins: string[],
-): { allowed: boolean; value: string | null } {
-	if (originHeader === null) {
-		return { allowed: true, value: null };
-	}
-
-	try {
-		const normalizedOrigin = new URL(originHeader).origin;
-		return {
-			allowed: normalizedOrigin === originHeader && allowedOrigins.includes(normalizedOrigin),
-			value: normalizedOrigin,
-		};
-	} catch (_error) {
-		return { allowed: false, value: null };
-	}
-}
-
-function parseContentLength(contentLengthHeader: string | null): number | null {
-	if (contentLengthHeader === null) {
-		return null;
-	}
-	if (!/^\d+$/.test(contentLengthHeader)) {
-		throw new InvalidContentLengthError();
-	}
-	return Number(contentLengthHeader);
-}
-
-async function readMcpRequest(request: Request, maxRequestBytes: number): Promise<ParsedMcpRequest> {
-	if (request.body === null) {
-		throw new SyntaxError("Missing request body.");
-	}
-
-	const reader = request.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let totalBytes = 0;
-	try {
-		while (true) {
-			const nextChunk = await reader.read();
-			if (nextChunk.done) {
-				break;
-			}
-			totalBytes += nextChunk.value.byteLength;
-			if (totalBytes > maxRequestBytes) {
-				throw new RequestBodyTooLargeError();
-			}
-			chunks.push(nextChunk.value);
-		}
-	} finally {
-		reader.releaseLock();
-	}
-
-	const requestBytes = new Uint8Array(totalBytes);
-	let offset = 0;
-	for (const chunk of chunks) {
-		requestBytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-
-	const parsedBody = McpRequestBodySchema.safeParse(JSON.parse(new TextDecoder().decode(requestBytes)));
-	if (!parsedBody.success) {
-		throw new InvalidMcpRequestError();
-	}
-	return {
-		body: parsedBody.data,
-		method: readTelemetryMethod(parsedBody.data),
-	};
-}
-
-function readTelemetryMethod(body: McpRequestBody): HostedTelemetryMethod {
-	if (Array.isArray(body) || !("method" in body)) {
-		return HostedTelemetryMethod.Unknown;
-	}
-
-	const method = SupportedHostedTelemetryMethodSchema.safeParse(body.method);
-	return method.success ? method.data : HostedTelemetryMethod.Unsupported;
-}
-
 function classifyTransportOutcome(response: Response): HostedTelemetryOutcome {
 	return response.status >= 200 && response.status < 300
 		? HostedTelemetryOutcome.Accepted
 		: HostedTelemetryOutcome.InvalidRequest;
-}
-
-function raceWithAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-	if (signal.aborted) {
-		return Promise.reject(requestAbortReason(signal));
-	}
-
-	return Promise.race([
-		operation,
-		new Promise<T>((_resolve, reject) => {
-			signal.addEventListener("abort", () => reject(requestAbortReason(signal)), { once: true });
-		}),
-	]);
-}
-
-function requestAbortReason(signal: AbortSignal): DOMException {
-	if (signal.reason instanceof DOMException) {
-		return signal.reason;
-	}
-	if (signal.reason instanceof Error) {
-		return new DOMException(signal.reason.message, "AbortError");
-	}
-	return new DOMException("Client closed the request.", "AbortError");
 }
 
 function withCors(response: Response, allowedOrigin: string | null): Response {
@@ -423,8 +351,6 @@ function jsonErrorResponse(status: number, message: string, headers?: HeadersIni
 	}, { status, headers });
 }
 
-class RequestBodyTooLargeError extends Error {}
-
-class InvalidContentLengthError extends Error {}
-
-class InvalidMcpRequestError extends Error {}
+export function createHostedInternalErrorResponse(): Response {
+	return jsonErrorResponse(500, "Internal server error.");
+}

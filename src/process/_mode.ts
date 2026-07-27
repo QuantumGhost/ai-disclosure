@@ -1,3 +1,4 @@
+import { err, ok, type Result } from "neverthrow";
 import { z } from "zod";
 
 export enum ProcessMode {
@@ -6,27 +7,27 @@ export enum ProcessMode {
 }
 
 const ProcessModeSchema = z.nativeEnum(ProcessMode);
-const PROCESS_MODE_USAGE = "Usage: deno run [permissions] main.ts [stdio|serve]";
 
-export class ProcessModeUsageError extends Error {
-	constructor() {
-		super(PROCESS_MODE_USAGE);
-		this.name = "ProcessModeUsageError";
-	}
+export enum ProcessModeFailureKind {
+	Usage = "usage",
 }
 
-export function parseProcessMode(args: readonly string[]): ProcessMode {
+export type ProcessModeFailure = {
+	kind: ProcessModeFailureKind.Usage;
+};
+
+export function parseProcessMode(args: readonly string[]): Result<ProcessMode, ProcessModeFailure> {
 	if (args.length === 0) {
-		return ProcessMode.Stdio;
+		return ok(ProcessMode.Stdio);
 	}
 	if (args.length !== 1) {
-		throw new ProcessModeUsageError();
+		return err({ kind: ProcessModeFailureKind.Usage });
 	}
 
 	const mode = ProcessModeSchema.safeParse(args[0]);
 	if (mode.success) {
-		return mode.data;
+		return ok(mode.data);
 	}
 
-	throw new ProcessModeUsageError();
+	return err({ kind: ProcessModeFailureKind.Usage });
 }

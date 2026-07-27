@@ -92,6 +92,35 @@ callbacks, third-party SDK values, and fixture-controlled text that is parsed at
 - Do not suppress these rules with Deno lint-ignore or TypeScript checker-ignore comments. Fix the boundary or type
   model instead.
 
+## Explicit error handling
+
+Use `neverthrow` `Result` or `ResultAsync` when repository-owned code reports an expected failure: supported
+invalid input or an anticipated operational condition for which the caller has defined recovery, presentation,
+cleanup, or exit behavior. Consume every result explicitly before its successful value enters downstream
+application logic. Production code must not use unsafe unwrap helpers.
+
+Keep each failure type in the package that owns the operation. Use a native TypeScript string enum as its closed
+discriminator and a discriminated union when variants carry different details. Error values may contain only the
+structured, non-sensitive fields required by the caller. Do not introduce a global application error union, use
+`Result<T, Error>`, or retain raw third-party errors, arbitrary causes, secrets, or unvalidated input in a failure
+value.
+
+Adapt foreign exceptions at the boundary that invokes the dependency:
+
+- Map only documented expected failures, such as a Zod parse failure, JSON `SyntaxError`, recognized JOSE
+  credential rejection, or an abort condition with defined application semantics.
+- Rethrow unknown exceptions and preserve unknown promise rejections so the outer process or HTTP exception
+  boundary can handle them as unexpected failures.
+- Use catch-all helpers such as `ResultAsync.fromPromise` only when every rejection from that specific operation is
+  intentionally represented by the same expected failure.
+
+Composition boundaries must match results exhaustively and project them once into diagnostics, exits, responses,
+telemetry, and cleanup. Keep an outer exception boundary for defects, violated invariants, and unknown dependency
+failures. Terminal smoke assertions may throw when their only recovery behavior is to terminate the command.
+
+Tests must cover every success and failure variant, exact external projections, and representative unknown
+exceptions that prove they remain exceptional. Preserve cleanup behavior on both result and exception paths.
+
 ## Testing
 
 A test that performs no I/O is a unit test. Reading environment variables does not count as I/O for this

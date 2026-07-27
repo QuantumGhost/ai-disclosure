@@ -1,67 +1,78 @@
+import { err, type Result } from "neverthrow";
 import { z } from "zod";
 
-import { type HostedRuntimeConfig, type HostedRuntimeConfigInput, parseHostedRuntimeConfig } from "./_config.ts";
+import {
+	HostedConfigBinding,
+	type HostedConfigFailure,
+	HostedConfigFailureKind,
+	type HostedRuntimeConfig,
+	type HostedRuntimeConfigInput,
+	parseHostedRuntimeConfig,
+} from "./_config.ts";
 
 export const HOSTED_RUNTIME_BINDING_NAMES = [
-	"AUTH_MODE",
-	"JWT_ISSUER",
-	"JWT_SECRET",
-	"MCP_ALLOWED_ORIGINS",
-	"MCP_MAX_REQUEST_BYTES",
-	"MCP_REQUEST_TIMEOUT_MS",
-	"MCP_TELEMETRY_ENABLED",
+	HostedConfigBinding.AuthMode,
+	HostedConfigBinding.JwtIssuer,
+	HostedConfigBinding.JwtSecret,
+	HostedConfigBinding.AllowedOrigins,
+	HostedConfigBinding.MaxRequestBytes,
+	HostedConfigBinding.RequestTimeoutMs,
+	HostedConfigBinding.TelemetryEnabled,
 ] as const;
 
 export type HostedRuntimeBindings = {
-	AUTH_MODE?: string;
-	JWT_ISSUER?: string;
-	JWT_SECRET?: string;
-	MCP_ALLOWED_ORIGINS?: string;
-	MCP_MAX_REQUEST_BYTES?: string;
-	MCP_REQUEST_TIMEOUT_MS?: string;
-	MCP_TELEMETRY_ENABLED?: string;
+	[HostedConfigBinding.AuthMode]?: string;
+	[HostedConfigBinding.JwtIssuer]?: string;
+	[HostedConfigBinding.JwtSecret]?: string;
+	[HostedConfigBinding.AllowedOrigins]?: string;
+	[HostedConfigBinding.MaxRequestBytes]?: string;
+	[HostedConfigBinding.RequestTimeoutMs]?: string;
+	[HostedConfigBinding.TelemetryEnabled]?: string;
 };
 
 const HostedRuntimeBindingsSchema = z.object({
-	AUTH_MODE: z.string().optional(),
-	JWT_ISSUER: z.string().optional(),
-	JWT_SECRET: z.string().optional(),
-	MCP_ALLOWED_ORIGINS: z.string().optional(),
-	MCP_MAX_REQUEST_BYTES: z.string().optional(),
-	MCP_REQUEST_TIMEOUT_MS: z.string().optional(),
-	MCP_TELEMETRY_ENABLED: z.string().optional(),
+	[HostedConfigBinding.AuthMode]: z.string().optional(),
+	[HostedConfigBinding.JwtIssuer]: z.string().optional(),
+	[HostedConfigBinding.JwtSecret]: z.string().optional(),
+	[HostedConfigBinding.AllowedOrigins]: z.string().optional(),
+	[HostedConfigBinding.MaxRequestBytes]: z.string().optional(),
+	[HostedConfigBinding.RequestTimeoutMs]: z.string().optional(),
+	[HostedConfigBinding.TelemetryEnabled]: z.string().optional(),
 }).passthrough().transform((bindings) => ({
-	AUTH_MODE: bindings.AUTH_MODE,
-	JWT_ISSUER: bindings.JWT_ISSUER,
-	JWT_SECRET: bindings.JWT_SECRET,
-	MCP_ALLOWED_ORIGINS: bindings.MCP_ALLOWED_ORIGINS,
-	MCP_MAX_REQUEST_BYTES: bindings.MCP_MAX_REQUEST_BYTES,
-	MCP_REQUEST_TIMEOUT_MS: bindings.MCP_REQUEST_TIMEOUT_MS,
-	MCP_TELEMETRY_ENABLED: bindings.MCP_TELEMETRY_ENABLED,
+	[HostedConfigBinding.AuthMode]: bindings[HostedConfigBinding.AuthMode],
+	[HostedConfigBinding.JwtIssuer]: bindings[HostedConfigBinding.JwtIssuer],
+	[HostedConfigBinding.JwtSecret]: bindings[HostedConfigBinding.JwtSecret],
+	[HostedConfigBinding.AllowedOrigins]: bindings[HostedConfigBinding.AllowedOrigins],
+	[HostedConfigBinding.MaxRequestBytes]: bindings[HostedConfigBinding.MaxRequestBytes],
+	[HostedConfigBinding.RequestTimeoutMs]: bindings[HostedConfigBinding.RequestTimeoutMs],
+	[HostedConfigBinding.TelemetryEnabled]: bindings[HostedConfigBinding.TelemetryEnabled],
 }));
+const HostedConfigBindingSchema = z.nativeEnum(HostedConfigBinding);
 
-export function parseHostedRuntimeBindings(bindings: unknown): HostedRuntimeConfig {
+export function parseHostedRuntimeBindings(
+	bindings: unknown,
+): Result<HostedRuntimeConfig, HostedConfigFailure> {
 	const parsedBindings = HostedRuntimeBindingsSchema.safeParse(bindings);
 	if (!parsedBindings.success) {
 		const bindingName = parsedBindings.error.issues[0]?.path[0];
-		if (typeof bindingName === "string" && isHostedRuntimeBindingName(bindingName)) {
-			throw new TypeError(`${bindingName} must be a string.`);
+		const parsedBindingName = HostedConfigBindingSchema.safeParse(bindingName);
+		if (parsedBindingName.success) {
+			return err({
+				kind: HostedConfigFailureKind.InvalidBinding,
+				binding: parsedBindingName.data,
+			});
 		}
-		throw new TypeError("Hosted runtime bindings must be an object with supported string values.");
+		return err({ kind: HostedConfigFailureKind.InvalidBindings });
 	}
 
 	const input: HostedRuntimeConfigInput = {
-		authMode: parsedBindings.data.AUTH_MODE,
-		jwtIssuer: parsedBindings.data.JWT_ISSUER,
-		jwtSecret: parsedBindings.data.JWT_SECRET,
-		allowedOrigins: parsedBindings.data.MCP_ALLOWED_ORIGINS,
-		maxRequestBytes: parsedBindings.data.MCP_MAX_REQUEST_BYTES,
-		requestTimeoutMs: parsedBindings.data.MCP_REQUEST_TIMEOUT_MS,
-		telemetryEnabled: parsedBindings.data.MCP_TELEMETRY_ENABLED,
+		authMode: parsedBindings.data[HostedConfigBinding.AuthMode],
+		jwtIssuer: parsedBindings.data[HostedConfigBinding.JwtIssuer],
+		jwtSecret: parsedBindings.data[HostedConfigBinding.JwtSecret],
+		allowedOrigins: parsedBindings.data[HostedConfigBinding.AllowedOrigins],
+		maxRequestBytes: parsedBindings.data[HostedConfigBinding.MaxRequestBytes],
+		requestTimeoutMs: parsedBindings.data[HostedConfigBinding.RequestTimeoutMs],
+		telemetryEnabled: parsedBindings.data[HostedConfigBinding.TelemetryEnabled],
 	};
 	return parseHostedRuntimeConfig(input);
-}
-
-function isHostedRuntimeBindingName(name: string): name is typeof HOSTED_RUNTIME_BINDING_NAMES[number] {
-	return HOSTED_RUNTIME_BINDING_NAMES.some((bindingName) => bindingName === name);
 }

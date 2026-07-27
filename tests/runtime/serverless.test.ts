@@ -1,7 +1,9 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { SignJWT } from "jose";
+import { err } from "neverthrow";
 
-import serverlessWorker from "../../serverless.ts";
+import serverlessWorker, { startDenoDeployServer } from "../../serverless.ts";
+import { HostedConfigFailureKind, HostedConfigSetting } from "../../src/hosted/deno.ts";
 
 const JWT_ISSUER = "https://serverless-issuer.example";
 const JWT_SECRET = "serverless-jwt-secret-with-at-least-32-bytes";
@@ -46,6 +48,41 @@ Deno.test("serverless Cloudflare entrypoint defaults to JWT authentication", asy
 
 	assertEquals(unauthorizedResponse.status, 401);
 	assertEquals(acceptedResponse.status, 200);
+});
+
+Deno.test("Deno Deploy composition returns invalid configuration without starting a listener", () => {
+	const serverResult = startDenoDeployServer({
+		get(name: string): string | undefined {
+			return name === "AUTH_MODE" ? "unsupported" : undefined;
+		},
+	});
+
+	assertEquals(
+		serverResult,
+		err({
+			kind: HostedConfigFailureKind.InvalidSetting,
+			setting: HostedConfigSetting.AuthMode,
+		}),
+	);
+});
+
+Deno.test("Cloudflare composition fails closed for invalid configuration", async () => {
+	const isolatedServerlessModule = await import("../../serverless.ts?invalid-config");
+	const response = await isolatedServerlessModule.default.fetch(
+		createMcpRequest(),
+		{ AUTH_MODE: "unsupported" },
+		TEST_EXECUTION_CONTEXT,
+	);
+
+	assertEquals(response.status, 500);
+	assertEquals(
+		await response.text(),
+		JSON.stringify({
+			jsonrpc: "2.0",
+			error: { code: -32000, message: "Internal server error." },
+			id: null,
+		}),
+	);
 });
 
 function createMcpRequest(token?: string): Request {
