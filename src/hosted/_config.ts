@@ -1,12 +1,13 @@
-import { err, ok, type Result } from "neverthrow";
+import { err, ok } from "neverthrow";
 import { z } from "zod";
 
-import { type HostedConfigFailure, HostedConfigFailureKind, HostedConfigSetting } from "./config.ts";
+import { createErrorContext, type Result } from "../result/result.ts";
+import { type HostedConfigFailure, HostedConfigIssue, HostedConfigSetting } from "./config.ts";
 
 export {
 	HostedConfigBinding,
 	type HostedConfigFailure,
-	HostedConfigFailureKind,
+	HostedConfigIssue,
 	HostedConfigSetting,
 } from "./config.ts";
 
@@ -102,7 +103,8 @@ export function parseHostedRuntimeConfig(
 	}
 
 	return err({
-		kind: HostedConfigFailureKind.InvalidSetting,
+		...createErrorContext(new Error("Hosted configuration setting is invalid.")),
+		issue: HostedConfigIssue.InvalidSetting,
 		setting: parseHostedConfigSetting(parsedConfig.error.issues[0]?.path[0]),
 	});
 }

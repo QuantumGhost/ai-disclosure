@@ -1,17 +1,19 @@
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals, assertInstanceOf } from "@std/assert";
 import { SignJWT } from "jose";
-import { err, ok } from "neverthrow";
+import { ok } from "neverthrow";
 import { z } from "zod";
 
 import { CURRENT_CODING_AGENT_MODEL_TOOL_NAME } from "../mcp/protocol.ts";
 import { ModelContextSchema, ModelContextStatus } from "../model_context/model_context.ts";
+import type { ErrorContext, Result } from "../result/result.ts";
 import { JwtAlgorithm } from "./_auth.ts";
 import { parseHostedRuntimeBindings } from "./_bindings.ts";
 import {
 	AuthMode,
 	BooleanEnvironmentValue,
 	HostedConfigBinding,
-	HostedConfigFailureKind,
+	type HostedConfigFailure,
+	HostedConfigIssue,
 	HostedConfigSetting,
 } from "./_config.ts";
 import { MCP_PATH } from "./_handler.ts";
@@ -94,21 +96,21 @@ Deno.test("hosted bindings apply defaults and reject non-string values", () => {
 			telemetryEnabled: true,
 		}),
 	);
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeBindings({
 			AUTH_MODE: AuthMode.Jwt,
 			JWT_ISSUER,
 			JWT_SECRET,
 			MCP_MAX_REQUEST_BYTES: 65_536,
 		}),
-		err({
-			kind: HostedConfigFailureKind.InvalidBinding,
+		{
+			issue: HostedConfigIssue.InvalidBinding,
 			binding: HostedConfigBinding.MaxRequestBytes,
-		}),
+		},
 	);
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeBindings({ MCP_AUTH_TOKEN: "legacy-static-token" }),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.JwtIssuer }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.JwtIssuer },
 	);
 });
 
@@ -132,9 +134,9 @@ Deno.test("none-mode bindings omit JWT and legacy rate-limit settings", () => {
 });
 
 Deno.test("invalid Deno configuration returns a structured factory failure", () => {
-	assertEquals(
+	assertHostedConfigFailure(
 		createDenoHostedRequestHandler(createEnvironmentReader({ AUTH_MODE: "unsupported" }), NOOP_TELEMETRY),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.AuthMode }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.AuthMode },
 	);
 });
 
@@ -303,4 +305,18 @@ async function createJwt(): Promise<string> {
 		.setIssuer(JWT_ISSUER)
 		.setExpirationTime(Math.floor(Date.now() / 1_000) + 3_600)
 		.sign(new TextEncoder().encode(JWT_SECRET));
+}
+
+type FailureRecovery<T extends ErrorContext> = T extends ErrorContext ? Omit<T, keyof ErrorContext> : never;
+
+function assertHostedConfigFailure<T>(
+	configResult: Result<T, HostedConfigFailure>,
+	expected: FailureRecovery<HostedConfigFailure>,
+): void {
+	assert(configResult.isErr());
+	const { trace, context, ...recovery } = configResult.error;
+	assertEquals(recovery, expected);
+	assertInstanceOf(trace, Error);
+	assert(typeof trace.stack === "string");
+	assertEquals(context, []);
 }

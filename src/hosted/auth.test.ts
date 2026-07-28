@@ -1,10 +1,11 @@
-import { assertEquals, assertRejects } from "@std/assert";
+import { assert, assertEquals, assertInstanceOf, assertRejects } from "@std/assert";
 import { SignJWT } from "jose";
-import { err, ok, type ResultAsync } from "neverthrow";
+import { ok } from "neverthrow";
 
+import type { ResultAsync } from "../result/result.ts";
 import {
 	type AuthenticationFailure,
-	AuthenticationFailureKind,
+	AuthenticationRejection,
 	createAuthenticationMiddleware,
 	JwtAlgorithm,
 } from "./_auth.ts";
@@ -175,10 +176,12 @@ function futureExpiration(): number {
 async function assertAuthenticationRejected(
 	operation: () => ResultAsync<string, AuthenticationFailure>,
 ): Promise<void> {
-	assertEquals(
-		await operation(),
-		err({ kind: AuthenticationFailureKind.AuthenticationRequired }),
-	);
+	const authenticationResult = await operation();
+	assert(authenticationResult.isErr());
+	assertEquals(authenticationResult.error.rejection, AuthenticationRejection.Required);
+	assertInstanceOf(authenticationResult.error.trace, Error);
+	assert(typeof authenticationResult.error.trace.stack === "string");
+	assertEquals(authenticationResult.error.context, []);
 }
 
 function parseTestHostedRuntimeConfig(input: HostedRuntimeConfigInput): HostedRuntimeConfig {

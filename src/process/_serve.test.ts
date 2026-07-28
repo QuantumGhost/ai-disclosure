@@ -1,7 +1,7 @@
-import { assertEquals } from "@std/assert";
-import { err, ok } from "neverthrow";
+import { assert, assertEquals, assertInstanceOf } from "@std/assert";
+import { ok } from "neverthrow";
 
-import { ListenerConfigFailureKind, readSelfHostedListenerConfig } from "./_serve.ts";
+import { ListenerConfigFailureReason, readSelfHostedListenerConfig } from "./_serve.ts";
 
 Deno.test("self-hosted listener uses stable defaults", () => {
 	assertEquals(
@@ -29,11 +29,13 @@ Deno.test("self-hosted Deno uses explicit listener settings", () => {
 
 Deno.test("self-hosted Deno rejects invalid listener ports", () => {
 	for (const port of ["invalid", "-1", "65536", "1.5"]) {
-		assertEquals(
-			readSelfHostedListenerConfig({
-				get: (name: string) => name === "PORT" ? port : undefined,
-			}),
-			err({ kind: ListenerConfigFailureKind.InvalidPort }),
-		);
+		const configResult = readSelfHostedListenerConfig({
+			get: (name: string) => name === "PORT" ? port : undefined,
+		});
+		assert(configResult.isErr());
+		assertEquals(configResult.error.reason, ListenerConfigFailureReason.InvalidPort);
+		assertInstanceOf(configResult.error.trace, Error);
+		assert(typeof configResult.error.trace.stack === "string");
+		assertEquals(configResult.error.context, []);
 	}
 });

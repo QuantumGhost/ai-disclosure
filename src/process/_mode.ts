@@ -1,5 +1,7 @@
-import { err, ok, type Result } from "neverthrow";
+import { err, ok } from "neverthrow";
 import { z } from "zod";
+
+import { createErrorContext, type ErrorContext, type Result } from "../result/result.ts";
 
 export enum ProcessMode {
 	Stdio = "stdio",
@@ -8,12 +10,12 @@ export enum ProcessMode {
 
 const ProcessModeSchema = z.nativeEnum(ProcessMode);
 
-export enum ProcessModeFailureKind {
+export enum ProcessModeFailureReason {
 	Usage = "usage",
 }
 
-export type ProcessModeFailure = {
-	kind: ProcessModeFailureKind.Usage;
+export type ProcessModeFailure = ErrorContext & {
+	reason: ProcessModeFailureReason.Usage;
 };
 
 export function parseProcessMode(args: readonly string[]): Result<ProcessMode, ProcessModeFailure> {
@@ -21,7 +23,7 @@ export function parseProcessMode(args: readonly string[]): Result<ProcessMode, P
 		return ok(ProcessMode.Stdio);
 	}
 	if (args.length !== 1) {
-		return err({ kind: ProcessModeFailureKind.Usage });
+		return err(processModeUsageFailure());
 	}
 
 	const mode = ProcessModeSchema.safeParse(args[0]);
@@ -29,5 +31,12 @@ export function parseProcessMode(args: readonly string[]): Result<ProcessMode, P
 		return ok(mode.data);
 	}
 
-	return err({ kind: ProcessModeFailureKind.Usage });
+	return err(processModeUsageFailure());
+}
+
+function processModeUsageFailure(): ProcessModeFailure {
+	return {
+		...createErrorContext(new Error("Process mode arguments are invalid.")),
+		reason: ProcessModeFailureReason.Usage,
+	};
 }

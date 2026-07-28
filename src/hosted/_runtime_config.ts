@@ -3,6 +3,7 @@ import {
 	type HostedRuntimeBindings,
 	parseHostedRuntimeBindings,
 } from "./_bindings.ts";
+import type { Result } from "../result/result.ts";
 import type { HostedConfigFailure, HostedRuntimeConfig } from "./_config.ts";
 
 type HostedEnvironmentReader = {
@@ -24,4 +25,3 @@ export function parseCloudflareHostedRuntimeConfig(
 ): Result<HostedRuntimeConfig, HostedConfigFailure> {
 	return parseHostedRuntimeBindings(environment);
 }
-import type { Result } from "neverthrow";

@@ -1,12 +1,15 @@
-import { assertEquals } from "@std/assert";
-import { err, ok } from "neverthrow";
+import { assert, assertEquals, assertInstanceOf } from "@std/assert";
+import { ok } from "neverthrow";
+
+import type { ErrorContext } from "../result/result.ts";
 
 import {
 	AuthMode,
 	BooleanEnvironmentValue,
 	DEFAULT_MAX_REQUEST_BYTES,
 	DEFAULT_REQUEST_TIMEOUT_MS,
-	HostedConfigFailureKind,
+	type HostedConfigFailure,
+	HostedConfigIssue,
 	HostedConfigSetting,
 	parseHostedRuntimeConfig,
 } from "./_config.ts";
@@ -99,29 +102,29 @@ Deno.test("parseHostedRuntimeConfig omits stale JWT strings in none mode", () =>
 });
 
 Deno.test("parseHostedRuntimeConfig rejects missing or invalid JWT configuration", () => {
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeConfig({}),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.JwtIssuer }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.JwtIssuer },
 	);
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeConfig({ allowedOrigins: "", jwtIssuer: JWT_ISSUER }),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.JwtSecret }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.JwtSecret },
 	);
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeConfig({
 			allowedOrigins: "",
 			jwtIssuer: ` ${JWT_ISSUER}`,
 			jwtSecret: JWT_SECRET,
 		}),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.JwtIssuer }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.JwtIssuer },
 	);
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeConfig({
 			allowedOrigins: "",
 			jwtIssuer: JWT_ISSUER,
 			jwtSecret: "too-short",
 		}),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.JwtSecret }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.JwtSecret },
 	);
 });
 
@@ -131,9 +134,9 @@ Deno.test("parseHostedRuntimeConfig rejects unsupported authentication modes", (
 		allowedOrigins: "",
 	};
 
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeConfig(input),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.AuthMode }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.AuthMode },
 	);
 });
 
@@ -144,20 +147,34 @@ Deno.test("parseHostedRuntimeConfig rejects invalid origins and request bounds",
 		jwtSecret: JWT_SECRET,
 	};
 
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeConfig({ ...jwtInput, allowedOrigins: "file:///tmp/test" }),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.AllowedOrigins }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.AllowedOrigins },
 	);
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeConfig({ ...jwtInput, maxRequestBytes: "0" }),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.MaxRequestBytes }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.MaxRequestBytes },
 	);
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeConfig({ ...jwtInput, requestTimeoutMs: "not-a-number" }),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.RequestTimeoutMs }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.RequestTimeoutMs },
 	);
-	assertEquals(
+	assertHostedConfigFailure(
 		parseHostedRuntimeConfig({ ...jwtInput, telemetryEnabled: "invalid" }),
-		err({ kind: HostedConfigFailureKind.InvalidSetting, setting: HostedConfigSetting.TelemetryEnabled }),
+		{ issue: HostedConfigIssue.InvalidSetting, setting: HostedConfigSetting.TelemetryEnabled },
 	);
 });
+
+type FailureRecovery<T extends ErrorContext> = T extends ErrorContext ? Omit<T, keyof ErrorContext> : never;
+
+function assertHostedConfigFailure(
+	configResult: ReturnType<typeof parseHostedRuntimeConfig>,
+	expected: FailureRecovery<HostedConfigFailure>,
+): void {
+	assert(configResult.isErr());
+	const { trace, context, ...recovery } = configResult.error;
+	assertEquals(recovery, expected);
+	assertInstanceOf(trace, Error);
+	assert(typeof trace.stack === "string");
+	assertEquals(context, []);
+}

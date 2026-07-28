@@ -28,6 +28,6 @@ export function buildCloudflareDeployArguments(target: CloudflareDeployTarget): 
 		"wrangler.jsonc",
 	];
 }
-import { type Result } from "neverthrow";
+import { type Result } from "../result/result.ts";
 
 import { type DeploymentConfigFailure, DeploymentSetting, parseDeploymentSetting } from "./_target.ts";

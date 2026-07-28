@@ -1,8 +1,8 @@
-import { assertEquals } from "@std/assert";
-import { err, ok } from "neverthrow";
+import { assert, assertEquals, assertInstanceOf } from "@std/assert";
+import { ok } from "neverthrow";
 
 import { buildDenoDeployArguments, parseDenoDeployTarget } from "./_deno.ts";
-import { DeploymentConfigFailureKind, DeploymentSetting } from "./_target.ts";
+import { DeploymentConfigFailureReason, DeploymentSetting } from "./_target.ts";
 
 Deno.test("parseDenoDeployTarget normalizes the configured organization and application", () => {
 	assertEquals(
@@ -18,22 +18,16 @@ Deno.test("parseDenoDeployTarget normalizes the configured organization and appl
 });
 
 Deno.test("parseDenoDeployTarget rejects missing or empty configuration", () => {
-	assertEquals(
+	assertMissingSetting(
 		parseDenoDeployTarget({ DENO_DEPLOY_APP: "example-app" }),
-		err({
-			kind: DeploymentConfigFailureKind.MissingSetting,
-			setting: DeploymentSetting.DenoDeployOrg,
-		}),
+		DeploymentSetting.DenoDeployOrg,
 	);
-	assertEquals(
+	assertMissingSetting(
 		parseDenoDeployTarget({
 			DENO_DEPLOY_ORG: "example-org",
 			DENO_DEPLOY_APP: "  ",
 		}),
-		err({
-			kind: DeploymentConfigFailureKind.MissingSetting,
-			setting: DeploymentSetting.DenoDeployApp,
-		}),
+		DeploymentSetting.DenoDeployApp,
 	);
 });
 
@@ -55,3 +49,15 @@ Deno.test("buildDenoDeployArguments selects the configured production target", (
 		],
 	);
 });
+
+function assertMissingSetting(
+	targetResult: ReturnType<typeof parseDenoDeployTarget>,
+	setting: DeploymentSetting,
+): void {
+	assert(targetResult.isErr());
+	assertEquals(targetResult.error.reason, DeploymentConfigFailureReason.MissingSetting);
+	assertEquals(targetResult.error.setting, setting);
+	assertInstanceOf(targetResult.error.trace, Error);
+	assert(typeof targetResult.error.trace.stack === "string");
+	assertEquals(targetResult.error.context, []);
+}

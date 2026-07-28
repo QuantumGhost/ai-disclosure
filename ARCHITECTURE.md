@@ -28,6 +28,7 @@ cross-cutting tests use public package modules or the root runtime entrypoints.
 
 | Package              | Public entry modules                       | Responsibility                                                                                       |
 | -------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `src/result/`        | `result.ts`                                | Portable constrained result aliases and diagnostic error-context construction                        |
 | `src/model_context/` | `model_context.ts`                         | Portable model-context states, schemas, normalization, and resolver contracts                        |
 | `src/mcp/`           | `server.ts`                                | Portable MCP tool/resource composition and request-metadata projection                               |
 | `src/hosted/`        | `config.ts`, `deno.ts`, `cloudflare.ts`    | Hosted configuration failures, HTTP policy, and separate Deno and Cloudflare delivery graphs         |
@@ -45,10 +46,13 @@ model_context <- mcp <- hosted <- process
                  root entrypoints
 ```
 
-`model_context` has no repository package dependency. `mcp` may depend on `model_context`; `hosted` may depend on
-`mcp` and `model_context`; and `process` may depend on all three lower-level runtime packages. Deployment, smoke,
-and lint tooling may consume public runtime interfaces, but runtime packages never depend on tooling. A
-cross-package production import must target one of the public entry modules listed above.
+`result` is a portable foundation package with no repository package dependency. Any package that defines or
+consumes an expected failure may depend on its public entry module; this does not change the runtime dependency
+direction above. Beyond this foundation, `model_context` has no repository package dependency; `mcp` may depend on
+`model_context`; `hosted` may depend on `mcp` and `model_context`; and `process` may depend on all three
+lower-level runtime packages. Deployment, smoke, and lint tooling may consume public runtime interfaces, but
+runtime packages never depend on tooling. A cross-package production import must target one of the public entry
+modules listed above.
 
 ## System boundaries
 

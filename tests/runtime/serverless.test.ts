@@ -1,9 +1,8 @@
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertInstanceOf, assertStringIncludes } from "@std/assert";
 import { SignJWT } from "jose";
-import { err } from "neverthrow";
 
 import serverlessWorker, { startDenoDeployServer } from "../../serverless.ts";
-import { HostedConfigFailureKind, HostedConfigSetting } from "../../src/hosted/deno.ts";
+import { HostedConfigIssue, HostedConfigSetting } from "../../src/hosted/deno.ts";
 
 const JWT_ISSUER = "https://serverless-issuer.example";
 const JWT_SECRET = "serverless-jwt-secret-with-at-least-32-bytes";
@@ -57,13 +56,14 @@ Deno.test("Deno Deploy composition returns invalid configuration without startin
 		},
 	});
 
-	assertEquals(
-		serverResult,
-		err({
-			kind: HostedConfigFailureKind.InvalidSetting,
-			setting: HostedConfigSetting.AuthMode,
-		}),
-	);
+	assert(serverResult.isErr());
+	assertEquals(serverResult.error.issue, HostedConfigIssue.InvalidSetting);
+	if (serverResult.error.issue === HostedConfigIssue.InvalidSetting) {
+		assertEquals(serverResult.error.setting, HostedConfigSetting.AuthMode);
+	}
+	assertInstanceOf(serverResult.error.trace, Error);
+	assert(typeof serverResult.error.trace.stack === "string");
+	assertEquals(serverResult.error.context, []);
 });
 
 Deno.test("Cloudflare composition fails closed for invalid configuration", async () => {

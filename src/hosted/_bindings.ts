@@ -1,10 +1,11 @@
-import { err, type Result } from "neverthrow";
+import { err } from "neverthrow";
 import { z } from "zod";
 
+import { createErrorContext, type Result } from "../result/result.ts";
 import {
 	HostedConfigBinding,
 	type HostedConfigFailure,
-	HostedConfigFailureKind,
+	HostedConfigIssue,
 	type HostedRuntimeConfig,
 	type HostedRuntimeConfigInput,
 	parseHostedRuntimeConfig,
@@ -58,11 +59,15 @@ export function parseHostedRuntimeBindings(
 		const parsedBindingName = HostedConfigBindingSchema.safeParse(bindingName);
 		if (parsedBindingName.success) {
 			return err({
-				kind: HostedConfigFailureKind.InvalidBinding,
+				...createErrorContext(new Error("Hosted runtime binding is invalid.")),
+				issue: HostedConfigIssue.InvalidBinding,
 				binding: parsedBindingName.data,
 			});
 		}
-		return err({ kind: HostedConfigFailureKind.InvalidBindings });
+		return err({
+			...createErrorContext(new Error("Hosted runtime bindings are invalid.")),
+			issue: HostedConfigIssue.InvalidBindings,
+		});
 	}
 
 	const input: HostedRuntimeConfigInput = {

@@ -1,4 +1,6 @@
-export enum HostedConfigFailureKind {
+import type { ErrorContext } from "../result/result.ts";
+
+export enum HostedConfigIssue {
 	InvalidBinding = "invalid_binding",
 	InvalidBindings = "invalid_bindings",
 	InvalidSetting = "invalid_setting",
@@ -25,14 +27,17 @@ export enum HostedConfigSetting {
 }
 
 export type HostedConfigFailure =
-	| {
-		kind: HostedConfigFailureKind.InvalidBinding;
-		binding: HostedConfigBinding;
-	}
-	| {
-		kind: HostedConfigFailureKind.InvalidBindings;
-	}
-	| {
-		kind: HostedConfigFailureKind.InvalidSetting;
-		setting: HostedConfigSetting;
-	};
+	& ErrorContext
+	& (
+		| {
+			issue: HostedConfigIssue.InvalidBinding;
+			binding: HostedConfigBinding;
+		}
+		| {
+			issue: HostedConfigIssue.InvalidBindings;
+		}
+		| {
+			issue: HostedConfigIssue.InvalidSetting;
+			setting: HostedConfigSetting;
+		}
+	);

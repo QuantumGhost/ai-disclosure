@@ -1,5 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { err, ok, type Result, type ResultAsync } from "neverthrow";
+import { err, ok } from "neverthrow";
+import { z } from "zod";
 
 import {
 	createHostedModelContextResolver,
@@ -8,10 +9,11 @@ import {
 	type ModelContextStatus,
 } from "../model_context/model_context.ts";
 import { createModelContextServer } from "../mcp/server.ts";
+import type { Result, ResultAsync } from "../result/result.ts";
 import {
 	type AuthenticationFailure,
-	AuthenticationFailureKind,
 	type AuthenticationMiddleware,
+	AuthenticationRejection,
 	createAuthenticationMiddleware,
 } from "./_auth.ts";
 import {
@@ -22,8 +24,9 @@ import {
 } from "./_telemetry.ts";
 import type { HostedRuntimeConfig } from "./_config.ts";
 import {
+	createHostedRequestFailure,
 	type HostedRequestFailure,
-	HostedRequestFailureKind,
+	HostedRequestIssue,
 	parseContentLength,
 	raceWithAbort,
 	readAbortFailure,
@@ -36,6 +39,8 @@ export const MCP_PATH = "/mcp";
 export const HEALTH_PATH = "/healthz";
 export const READINESS_PATH = "/readyz";
 
+const UnexpectedErrorSchema = z.instanceof(Error);
+
 export enum HostedProbeStatus {
 	Ok = "ok",
 	Ready = "ready",
@@ -46,6 +51,7 @@ type HostedRequestHandlerOptions = {
 	config: HostedRuntimeConfig;
 	resolver?: ModelContextResolver;
 	telemetry?: TelemetrySink;
+	reportUnexpectedError?: (error: Error) => void;
 };
 
 type ConfiguredHostedRequestHandlerOptions = Omit<HostedRequestHandlerOptions, "authenticationMiddleware">;
@@ -117,6 +123,7 @@ export function createHostedRequestHandler(options: HostedRequestHandlerOptions)
 			config: options.config,
 			authenticatedMcpPost,
 			telemetry: options.telemetry,
+			reportUnexpectedError: options.reportUnexpectedError,
 		});
 	};
 }
@@ -126,6 +133,7 @@ type HandleMcpPostOptions = {
 	config: HostedRuntimeConfig;
 	authenticatedMcpPost: AuthenticatedMcpPostHandler;
 	telemetry?: TelemetrySink;
+	reportUnexpectedError?: (error: Error) => void;
 };
 
 async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
@@ -156,14 +164,17 @@ async function handleMcpPost(options: HandleMcpPostOptions): Promise<Response> {
 				? projectHostedFailure(readAbortFailure(requestAbortController.signal))
 				: consumeAuthenticationResult(authenticationResult);
 		}
-	} catch (_error) {
-		handlerResult = requestAbortController.signal.aborted
-			? projectHostedFailure(readAbortFailure(requestAbortController.signal))
-			: {
+	} catch (error) {
+		if (requestAbortController.signal.aborted) {
+			handlerResult = projectHostedFailure(readAbortFailure(requestAbortController.signal));
+		} else {
+			reportCaughtError(error, options.reportUnexpectedError);
+			handlerResult = {
 				response: createHostedInternalErrorResponse(),
 				outcome: HostedTelemetryOutcome.InternalError,
 				method: HostedTelemetryMethod.Unknown,
 			};
+		}
 	} finally {
 		clearTimeout(timeoutId);
 		options.request.signal.removeEventListener("abort", abortFromClient);
@@ -186,43 +197,48 @@ function consumeAuthenticationResult(
 export function projectHostedFailure(
 	failure: AuthenticationFailure | HostedRequestFailure,
 ): HandlerResult {
-	switch (failure.kind) {
-		case AuthenticationFailureKind.AuthenticationRequired:
-			return {
-				response: jsonErrorResponse(401, "Authentication required.", {
-					"www-authenticate": "Bearer",
-				}),
-				outcome: HostedTelemetryOutcome.Unauthorized,
-				method: HostedTelemetryMethod.Unknown,
-			};
-		case HostedRequestFailureKind.ForbiddenOrigin:
+	if ("rejection" in failure) {
+		switch (failure.rejection) {
+			case AuthenticationRejection.Required:
+				return {
+					response: jsonErrorResponse(401, "Authentication required.", {
+						"www-authenticate": "Bearer",
+					}),
+					outcome: HostedTelemetryOutcome.Unauthorized,
+					method: HostedTelemetryMethod.Unknown,
+				};
+		}
+	}
+
+	switch (failure.issue) {
+		case HostedRequestIssue.ForbiddenOrigin:
 			return {
 				response: jsonErrorResponse(403, "Origin is not allowed."),
 				outcome: HostedTelemetryOutcome.ForbiddenOrigin,
 				method: HostedTelemetryMethod.Unknown,
 			};
-		case HostedRequestFailureKind.RequestBodyTooLarge:
+		case HostedRequestIssue.RequestBodyTooLarge:
 			return {
 				response: jsonErrorResponse(413, "Request body is too large."),
 				outcome: HostedTelemetryOutcome.RequestTooLarge,
 				method: HostedTelemetryMethod.Unknown,
 			};
-		case HostedRequestFailureKind.TimedOut:
+		case HostedRequestIssue.TimedOut:
 			return {
 				response: jsonErrorResponse(504, "Request execution timed out."),
 				outcome: HostedTelemetryOutcome.TimedOut,
 				method: HostedTelemetryMethod.Unknown,
 			};
-		case HostedRequestFailureKind.ClientCancelled:
+		case HostedRequestIssue.ClientCancelled:
 			return {
 				response: jsonErrorResponse(499, "Client closed the request."),
 				outcome: HostedTelemetryOutcome.InvalidRequest,
 				method: HostedTelemetryMethod.Unknown,
 			};
-		case HostedRequestFailureKind.InvalidContentLength:
-		case HostedRequestFailureKind.InvalidJson:
-		case HostedRequestFailureKind.InvalidMcpRequest:
-		case HostedRequestFailureKind.MissingBody:
+		case HostedRequestIssue.InvalidContentLength:
+		case HostedRequestIssue.InvalidJson:
+		case HostedRequestIssue.InvalidMcpRequest:
+		case HostedRequestIssue.MissingBody:
 			return {
 				response: jsonErrorResponse(400, "Request body is not valid JSON."),
 				outcome: HostedTelemetryOutcome.InvalidRequest,
@@ -248,7 +264,7 @@ async function handleAuthenticatedMcpPost(
 		return err(declaredLengthResult.error);
 	}
 	if (declaredLengthResult.value !== null && declaredLengthResult.value > options.config.maxRequestBytes) {
-		return err({ kind: HostedRequestFailureKind.RequestBodyTooLarge });
+		return err(createHostedRequestFailure(HostedRequestIssue.RequestBodyTooLarge));
 	}
 
 	const parsedRequestResult = await readMcpRequest(options.request, options.config.maxRequestBytes);
@@ -353,4 +369,14 @@ function jsonErrorResponse(status: number, message: string, headers?: HeadersIni
 
 export function createHostedInternalErrorResponse(): Response {
 	return jsonErrorResponse(500, "Internal server error.");
+}
+
+function reportCaughtError(
+	error: unknown,
+	reportUnexpectedError: (error: Error) => void = console.error,
+): void {
+	const parsedError = UnexpectedErrorSchema.safeParse(error);
+	reportUnexpectedError(
+		parsedError.success ? parsedError.data : new Error("A non-Error value was thrown."),
+	);
 }

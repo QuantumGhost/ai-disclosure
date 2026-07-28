@@ -1,7 +1,8 @@
 import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
-import { err, errAsync, ok, type Result, ResultAsync } from "neverthrow";
+import { err, errAsync, ok, ResultAsync as NeverthrowResultAsync } from "neverthrow";
 import { z } from "zod";
 
+import { createErrorContext, type ErrorContext, type Result, type ResultAsync } from "../result/result.ts";
 import { HostedTelemetryMethod } from "./_telemetry.ts";
 
 const SUPPORTED_HOSTED_TELEMETRY_METHODS = new Set<HostedTelemetryMethod>([
@@ -22,7 +23,7 @@ export type ParsedMcpRequest = {
 	method: HostedTelemetryMethod;
 };
 
-export enum HostedRequestFailureKind {
+export enum HostedRequestIssue {
 	ClientCancelled = "client_cancelled",
 	ForbiddenOrigin = "forbidden_origin",
 	InvalidContentLength = "invalid_content_length",
@@ -33,15 +34,20 @@ export enum HostedRequestFailureKind {
 	TimedOut = "timed_out",
 }
 
-export type HostedRequestFailure =
-	| { kind: HostedRequestFailureKind.ClientCancelled }
-	| { kind: HostedRequestFailureKind.ForbiddenOrigin }
-	| { kind: HostedRequestFailureKind.InvalidContentLength }
-	| { kind: HostedRequestFailureKind.InvalidJson }
-	| { kind: HostedRequestFailureKind.InvalidMcpRequest }
-	| { kind: HostedRequestFailureKind.MissingBody }
-	| { kind: HostedRequestFailureKind.RequestBodyTooLarge }
-	| { kind: HostedRequestFailureKind.TimedOut };
+export type HostedRequestFailure = ErrorContext & {
+	issue: HostedRequestIssue;
+};
+
+const HOSTED_REQUEST_FAILURE_MESSAGES = {
+	[HostedRequestIssue.ClientCancelled]: "The client cancelled the hosted request.",
+	[HostedRequestIssue.ForbiddenOrigin]: "The hosted request origin is forbidden.",
+	[HostedRequestIssue.InvalidContentLength]: "The hosted request content length is invalid.",
+	[HostedRequestIssue.InvalidJson]: "The hosted request body is not valid JSON.",
+	[HostedRequestIssue.InvalidMcpRequest]: "The hosted request body is not a valid MCP request.",
+	[HostedRequestIssue.MissingBody]: "The hosted request body is missing.",
+	[HostedRequestIssue.RequestBodyTooLarge]: "The hosted request body is too large.",
+	[HostedRequestIssue.TimedOut]: "The hosted request timed out.",
+} satisfies Record<HostedRequestIssue, string>;
 
 export function validateOrigin(
 	originHeader: string | null,
@@ -54,12 +60,12 @@ export function validateOrigin(
 	try {
 		const normalizedOrigin = new URL(originHeader).origin;
 		if (normalizedOrigin !== originHeader || !allowedOrigins.includes(normalizedOrigin)) {
-			return err({ kind: HostedRequestFailureKind.ForbiddenOrigin });
+			return err(createHostedRequestFailure(HostedRequestIssue.ForbiddenOrigin));
 		}
 		return ok(normalizedOrigin);
 	} catch (error) {
 		if (error instanceof TypeError) {
-			return err({ kind: HostedRequestFailureKind.ForbiddenOrigin });
+			return err(createHostedRequestFailure(HostedRequestIssue.ForbiddenOrigin));
 		}
 		throw error;
 	}
@@ -72,7 +78,7 @@ export function parseContentLength(
 		return ok(null);
 	}
 	if (!/^\d+$/.test(contentLengthHeader)) {
-		return err({ kind: HostedRequestFailureKind.InvalidContentLength });
+		return err(createHostedRequestFailure(HostedRequestIssue.InvalidContentLength));
 	}
 	return ok(Number(contentLengthHeader));
 }
@@ -85,7 +91,7 @@ export function readMcpRequest(
 		return errAsync(readAbortFailure(request.signal));
 	}
 	if (request.body === null) {
-		return errAsync({ kind: HostedRequestFailureKind.MissingBody });
+		return errAsync(createHostedRequestFailure(HostedRequestIssue.MissingBody));
 	}
 
 	const reader = request.body.getReader();
@@ -100,7 +106,7 @@ export function readMcpRequest(
 				}
 				totalBytes += nextChunk.value.byteLength;
 				if (totalBytes > maxRequestBytes) {
-					return err({ kind: HostedRequestFailureKind.RequestBodyTooLarge });
+					return err(createHostedRequestFailure(HostedRequestIssue.RequestBodyTooLarge));
 				}
 				chunks.push(nextChunk.value);
 			}
@@ -118,7 +124,7 @@ export function readMcpRequest(
 		try {
 			const parsedBody = McpRequestBodySchema.safeParse(JSON.parse(new TextDecoder().decode(requestBytes)));
 			if (!parsedBody.success) {
-				return err({ kind: HostedRequestFailureKind.InvalidMcpRequest });
+				return err(createHostedRequestFailure(HostedRequestIssue.InvalidMcpRequest));
 			}
 			return ok({
 				body: parsedBody.data,
@@ -126,7 +132,7 @@ export function readMcpRequest(
 			});
 		} catch (error) {
 			if (error instanceof SyntaxError) {
-				return err({ kind: HostedRequestFailureKind.InvalidJson });
+				return err(createHostedRequestFailure(HostedRequestIssue.InvalidJson));
 			}
 			throw error;
 		}
@@ -181,7 +187,7 @@ export function raceWithAbort<T>(
 		}
 	});
 
-	return new ResultAsync(resultPromise);
+	return new NeverthrowResultAsync(resultPromise);
 }
 
 export function requestAbortReason(signal: AbortSignal): DOMException {
@@ -204,7 +210,16 @@ function readTelemetryMethod(body: McpRequestBody): HostedTelemetryMethod {
 }
 
 export function readAbortFailure(signal: AbortSignal): HostedRequestFailure {
-	return signal.reason instanceof DOMException && signal.reason.name === "TimeoutError"
-		? { kind: HostedRequestFailureKind.TimedOut }
-		: { kind: HostedRequestFailureKind.ClientCancelled };
+	return createHostedRequestFailure(
+		signal.reason instanceof DOMException && signal.reason.name === "TimeoutError"
+			? HostedRequestIssue.TimedOut
+			: HostedRequestIssue.ClientCancelled,
+	);
+}
+
+export function createHostedRequestFailure(issue: HostedRequestIssue): HostedRequestFailure {
+	return {
+		...createErrorContext(new Error(HOSTED_REQUEST_FAILURE_MESSAGES[issue])),
+		issue,
+	};
 }

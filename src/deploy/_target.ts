@@ -1,6 +1,8 @@
-import { err, ok, type Result } from "neverthrow";
+import { err, ok } from "neverthrow";
 
-export enum DeploymentConfigFailureKind {
+import { createErrorContext, type ErrorContext, type Result } from "../result/result.ts";
+
+export enum DeploymentConfigFailureReason {
 	MissingSetting = "missing_setting",
 }
 
@@ -10,8 +12,8 @@ export enum DeploymentSetting {
 	DenoDeployOrg = "DENO_DEPLOY_ORG",
 }
 
-export type DeploymentConfigFailure = {
-	kind: DeploymentConfigFailureKind.MissingSetting;
+export type DeploymentConfigFailure = ErrorContext & {
+	reason: DeploymentConfigFailureReason.MissingSetting;
 	setting: DeploymentSetting;
 };
 
@@ -21,7 +23,11 @@ export function parseDeploymentSetting(
 ): Result<string, DeploymentConfigFailure> {
 	const normalizedValue = value?.trim();
 	if (!normalizedValue) {
-		return err({ kind: DeploymentConfigFailureKind.MissingSetting, setting });
+		return err({
+			...createErrorContext(new Error("Required deployment setting is missing.")),
+			reason: DeploymentConfigFailureReason.MissingSetting,
+			setting,
+		});
 	}
 
 	return ok(normalizedValue);

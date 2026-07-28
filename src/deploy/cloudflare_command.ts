@@ -1,5 +1,5 @@
 import { buildCloudflareDeployArguments, parseCloudflareDeployTarget } from "./_cloudflare.ts";
-import { type DeploymentConfigFailure, DeploymentConfigFailureKind } from "./_target.ts";
+import { type DeploymentConfigFailure, DeploymentConfigFailureReason } from "./_target.ts";
 
 const targetResult = parseCloudflareDeployTarget({
 	CLOUDFLARE_WORKER_NAME: Deno.env.get("CLOUDFLARE_WORKER_NAME"),
@@ -20,8 +20,8 @@ if (!status.success) {
 }
 
 function exitForDeploymentConfigFailure(failure: DeploymentConfigFailure): never {
-	switch (failure.kind) {
-		case DeploymentConfigFailureKind.MissingSetting:
+	switch (failure.reason) {
+		case DeploymentConfigFailureReason.MissingSetting:
 			console.error(`${failure.setting} must be set to a non-empty value.`);
 			Deno.exit(1);
 	}

@@ -1,7 +1,7 @@
-import { parseProcessMode, ProcessMode, type ProcessModeFailure, ProcessModeFailureKind } from "./_mode.ts";
+import { parseProcessMode, ProcessMode, type ProcessModeFailure, ProcessModeFailureReason } from "./_mode.ts";
 import {
 	type ListenerConfigFailure,
-	ListenerConfigFailureKind,
+	ListenerConfigFailureReason,
 	readSelfHostedListenerConfig,
 	startSelfHostedDenoServer,
 } from "./_serve.ts";
@@ -29,16 +29,16 @@ export async function startProcessRuntime(args: readonly string[] = Deno.args): 
 }
 
 function exitForProcessModeFailure(failure: ProcessModeFailure): never {
-	switch (failure.kind) {
-		case ProcessModeFailureKind.Usage:
+	switch (failure.reason) {
+		case ProcessModeFailureReason.Usage:
 			console.error(PROCESS_MODE_USAGE);
 			Deno.exit(64);
 	}
 }
 
 function exitForListenerConfigFailure(failure: ListenerConfigFailure): never {
-	switch (failure.kind) {
-		case ListenerConfigFailureKind.InvalidPort:
+	switch (failure.reason) {
+		case ListenerConfigFailureReason.InvalidPort:
 			console.error(INVALID_PORT_MESSAGE);
 			Deno.exit(1);
 	}

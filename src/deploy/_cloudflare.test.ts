@@ -1,8 +1,8 @@
-import { assertEquals } from "@std/assert";
-import { err, ok } from "neverthrow";
+import { assert, assertEquals, assertInstanceOf } from "@std/assert";
+import { ok } from "neverthrow";
 
 import { buildCloudflareDeployArguments, parseCloudflareDeployTarget } from "./_cloudflare.ts";
-import { DeploymentConfigFailureKind, DeploymentSetting } from "./_target.ts";
+import { DeploymentConfigFailureReason, DeploymentSetting } from "./_target.ts";
 
 Deno.test("parseCloudflareDeployTarget normalizes the configured Worker name", () => {
 	assertEquals(
@@ -12,19 +12,13 @@ Deno.test("parseCloudflareDeployTarget normalizes the configured Worker name", (
 });
 
 Deno.test("parseCloudflareDeployTarget rejects a missing or empty Worker name", () => {
-	assertEquals(
+	assertMissingSetting(
 		parseCloudflareDeployTarget({}),
-		err({
-			kind: DeploymentConfigFailureKind.MissingSetting,
-			setting: DeploymentSetting.CloudflareWorkerName,
-		}),
+		DeploymentSetting.CloudflareWorkerName,
 	);
-	assertEquals(
+	assertMissingSetting(
 		parseCloudflareDeployTarget({ CLOUDFLARE_WORKER_NAME: "  " }),
-		err({
-			kind: DeploymentConfigFailureKind.MissingSetting,
-			setting: DeploymentSetting.CloudflareWorkerName,
-		}),
+		DeploymentSetting.CloudflareWorkerName,
 	);
 });
 
@@ -44,3 +38,15 @@ Deno.test("buildCloudflareDeployArguments selects the configured Worker", () => 
 		],
 	);
 });
+
+function assertMissingSetting(
+	targetResult: ReturnType<typeof parseCloudflareDeployTarget>,
+	setting: DeploymentSetting,
+): void {
+	assert(targetResult.isErr());
+	assertEquals(targetResult.error.reason, DeploymentConfigFailureReason.MissingSetting);
+	assertEquals(targetResult.error.setting, setting);
+	assertInstanceOf(targetResult.error.trace, Error);
+	assert(typeof targetResult.error.trace.stack === "string");
+	assertEquals(targetResult.error.context, []);
+}

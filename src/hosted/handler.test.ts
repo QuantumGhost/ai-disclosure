@@ -1,4 +1,4 @@
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStrictEquals } from "@std/assert";
 import { SignJWT } from "jose";
 import { ResultAsync } from "neverthrow";
 import { z } from "zod";
@@ -14,9 +14,10 @@ import {
 	ModelContextSchema,
 	ModelContextStatus,
 } from "../model_context/model_context.ts";
+import { createErrorContext } from "../result/result.ts";
 import {
-	AuthenticationFailureKind,
 	type AuthenticationMiddleware,
+	AuthenticationRejection,
 	createAuthenticationMiddleware,
 	JwtAlgorithm,
 } from "./_auth.ts";
@@ -35,7 +36,7 @@ import {
 	projectHostedFailure,
 	READINESS_PATH,
 } from "./_handler.ts";
-import { HostedRequestFailureKind } from "./_request.ts";
+import { HostedRequestIssue } from "./_request.ts";
 import { type HostedTelemetryEvent, HostedTelemetryMethod, HostedTelemetryOutcome } from "./_telemetry.ts";
 
 type JsonPrimitive = boolean | number | string | null;
@@ -65,56 +66,83 @@ const BatchToolResponseSchema = z.array(ToolResponseSchema);
 Deno.test("hosted failure projection preserves exact response and telemetry contracts", async () => {
 	const cases = [
 		{
-			failure: { kind: AuthenticationFailureKind.AuthenticationRequired },
+			failure: {
+				...createErrorContext(new Error("test authentication failure")),
+				rejection: AuthenticationRejection.Required,
+			},
 			status: 401,
 			message: "Authentication required.",
 			outcome: HostedTelemetryOutcome.Unauthorized,
 			wwwAuthenticate: "Bearer",
 		},
 		{
-			failure: { kind: HostedRequestFailureKind.ForbiddenOrigin },
+			failure: {
+				...createErrorContext(new Error("test request failure")),
+				issue: HostedRequestIssue.ForbiddenOrigin,
+			},
 			status: 403,
 			message: "Origin is not allowed.",
 			outcome: HostedTelemetryOutcome.ForbiddenOrigin,
 		},
 		{
-			failure: { kind: HostedRequestFailureKind.InvalidContentLength },
+			failure: {
+				...createErrorContext(new Error("test request failure")),
+				issue: HostedRequestIssue.InvalidContentLength,
+			},
 			status: 400,
 			message: "Request body is not valid JSON.",
 			outcome: HostedTelemetryOutcome.InvalidRequest,
 		},
 		{
-			failure: { kind: HostedRequestFailureKind.InvalidJson },
+			failure: {
+				...createErrorContext(new Error("test request failure")),
+				issue: HostedRequestIssue.InvalidJson,
+			},
 			status: 400,
 			message: "Request body is not valid JSON.",
 			outcome: HostedTelemetryOutcome.InvalidRequest,
 		},
 		{
-			failure: { kind: HostedRequestFailureKind.InvalidMcpRequest },
+			failure: {
+				...createErrorContext(new Error("test request failure")),
+				issue: HostedRequestIssue.InvalidMcpRequest,
+			},
 			status: 400,
 			message: "Request body is not valid JSON.",
 			outcome: HostedTelemetryOutcome.InvalidRequest,
 		},
 		{
-			failure: { kind: HostedRequestFailureKind.MissingBody },
+			failure: {
+				...createErrorContext(new Error("test request failure")),
+				issue: HostedRequestIssue.MissingBody,
+			},
 			status: 400,
 			message: "Request body is not valid JSON.",
 			outcome: HostedTelemetryOutcome.InvalidRequest,
 		},
 		{
-			failure: { kind: HostedRequestFailureKind.RequestBodyTooLarge },
+			failure: {
+				...createErrorContext(new Error("test request failure")),
+				issue: HostedRequestIssue.RequestBodyTooLarge,
+			},
 			status: 413,
 			message: "Request body is too large.",
 			outcome: HostedTelemetryOutcome.RequestTooLarge,
 		},
 		{
-			failure: { kind: HostedRequestFailureKind.TimedOut },
+			failure: {
+				...createErrorContext(new Error("test request failure")),
+				issue: HostedRequestIssue.TimedOut,
+			},
 			status: 504,
 			message: "Request execution timed out.",
 			outcome: HostedTelemetryOutcome.TimedOut,
 		},
 		{
-			failure: { kind: HostedRequestFailureKind.ClientCancelled },
+			failure: {
+				...createErrorContext(new Error("test request failure")),
+				issue: HostedRequestIssue.ClientCancelled,
+			},
 			status: 499,
 			message: "Client closed the request.",
 			outcome: HostedTelemetryOutcome.InvalidRequest,
@@ -230,21 +258,52 @@ Deno.test("hosted handler rejects JSON that is not a JSON-RPC message before dis
 });
 
 Deno.test("hosted handler sanitizes unexpected application errors", async () => {
+	const unexpectedError = new Error("sensitive middleware failure");
+	const reportedErrors: Error[] = [];
 	const authenticationMiddleware: AuthenticationMiddleware = (_next) => {
-		return (_request) => ResultAsync.fromSafePromise(Promise.reject(new Error("sensitive middleware failure")));
+		return (_request) => ResultAsync.fromSafePromise(Promise.reject(unexpectedError));
 	};
 	const handler = createHostedRequestHandler({
 		authenticationMiddleware,
 		config: parseTestHostedRuntimeConfig({ authMode: AuthMode.None }),
+		reportUnexpectedError(error): void {
+			reportedErrors.push(error);
+		},
 	});
 
 	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high")));
 	assertEquals(response.status, 500);
 	assertEquals(JsonRpcErrorResponseSchema.parse(await response.json()).error.message, "Internal server error.");
+	assertEquals(reportedErrors.length, 1);
+	assertStrictEquals(reportedErrors[0], unexpectedError);
+});
+
+Deno.test("hosted handler normalizes a non-Error throw only at the exception boundary", async () => {
+	const reportedErrors: Error[] = [];
+	const authenticationMiddleware: AuthenticationMiddleware = (_next) => {
+		return (_request) => ResultAsync.fromSafePromise(Promise.reject("sensitive non-error rejection"));
+	};
+	const handler = createHostedRequestHandler({
+		authenticationMiddleware,
+		config: parseTestHostedRuntimeConfig({ authMode: AuthMode.None }),
+		reportUnexpectedError(error): void {
+			reportedErrors.push(error);
+		},
+	});
+
+	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high")));
+	assertEquals(response.status, 500);
+	assertEquals(JsonRpcErrorResponseSchema.parse(await response.json()).error.message, "Internal server error.");
+	assertEquals(reportedErrors.length, 1);
+	const reportedError = reportedErrors[0];
+	assert(reportedError !== undefined);
+	assertEquals(reportedError.message, "A non-Error value was thrown.");
 });
 
 Deno.test("hosted handler preserves unknown verifier failures for the outer exception boundary", async () => {
 	const events: HostedTelemetryEvent[] = [];
+	const unexpectedError = new Error("sensitive verifier failure");
+	const reportedErrors: Error[] = [];
 	const config = parseTestHostedRuntimeConfig({
 		authMode: AuthMode.Jwt,
 		jwtIssuer: JWT_ISSUER,
@@ -253,7 +312,7 @@ Deno.test("hosted handler preserves unknown verifier failures for the outer exce
 	const handler = createHostedRequestHandler({
 		authenticationMiddleware: createAuthenticationMiddleware(
 			config,
-			() => Promise.reject(new Error("sensitive verifier failure")),
+			() => Promise.reject(unexpectedError),
 		),
 		config,
 		telemetry: {
@@ -261,12 +320,17 @@ Deno.test("hosted handler preserves unknown verifier failures for the outer exce
 				events.push(event);
 			},
 		},
+		reportUnexpectedError(error): void {
+			reportedErrors.push(error);
+		},
 	});
 
 	const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high")));
 	assertEquals(response.status, 500);
 	assertEquals(JsonRpcErrorResponseSchema.parse(await response.json()).error.message, "Internal server error.");
 	assertEquals(events.map((event) => event.outcome), [HostedTelemetryOutcome.InternalError]);
+	assertEquals(reportedErrors.length, 1);
+	assertStrictEquals(reportedErrors[0], unexpectedError);
 });
 
 Deno.test("none authentication middleware accepts absent and malformed credentials", async () => {

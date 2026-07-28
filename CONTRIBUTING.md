@@ -94,23 +94,33 @@ callbacks, third-party SDK values, and fixture-controlled text that is parsed at
 
 ## Explicit error handling
 
-Use `neverthrow` `Result` or `ResultAsync` when repository-owned code reports an expected failure: supported
-invalid input or an anticipated operational condition for which the caller has defined recovery, presentation,
-cleanup, or exit behavior. Consume every result explicitly before its successful value enters downstream
-application logic. Production code must not use unsafe unwrap helpers.
+Use the constrained `Result` or `ResultAsync` aliases from `src/result/result.ts` when repository-owned code
+reports an expected failure: supported invalid input or an anticipated operational condition for which the caller
+has defined recovery, presentation, cleanup, or exit behavior. The aliases use `neverthrow` and require every
+failure type to extend `ErrorContext`. Consume every result explicitly before its successful value enters
+downstream application logic. Production code must not use unsafe unwrap helpers.
+
+Create one native `Error` with a static, non-sensitive message at the semantic failure origin. Initialize it with
+`createErrorContext`; do not use its message or stack for recovery behavior. Direct propagation of the same owned
+failure must preserve the failure unchanged. When translating a lower-layer failure into a package-owned failure,
+use `appendErrorContext` to preserve the same trace and append one static operation label. Explicitly construct the
+upper-layer recovery fields: never spread a lower-layer failure into the new variant. Context labels must not
+contain external input, credentials, identifiers, or secrets.
 
 Keep each failure type in the package that owns the operation. Use a native TypeScript string enum as its closed
-discriminator and a discriminated union when variants carry different details. Error values may contain only the
-structured, non-sensitive fields required by the caller. Do not introduce a global application error union, use
-`Result<T, Error>`, or retain raw third-party errors, arbitrary causes, secrets, or unvalidated input in a failure
-value.
+discriminator and a discriminated union when variants carry different details. Choose a discriminator name that
+expresses the owning domain; do not impose a repository-wide `kind` field. Error values may contain only
+`ErrorContext` and the structured, non-sensitive fields required by the caller. Do not introduce a global
+application error union, use a bare `Error` as the result error type, or retain raw third-party errors, arbitrary
+causes, secrets, or unvalidated input in a failure value.
 
 Adapt foreign exceptions at the boundary that invokes the dependency:
 
 - Map only documented expected failures, such as a Zod parse failure, JSON `SyntaxError`, recognized JOSE
-  credential rejection, or an abort condition with defined application semantics.
+  credential rejection, or an abort condition with defined application semantics. Create a safe local origin trace;
+  do not retain the foreign exception.
 - Rethrow unknown exceptions and preserve unknown promise rejections so the outer process or HTTP exception
-  boundary can handle them as unexpected failures.
+  boundary can report their original `Error` internally and handle them as unexpected failures.
 - Use catch-all helpers such as `ResultAsync.fromPromise` only when every rejection from that specific operation is
   intentionally represented by the same expected failure.
 
@@ -118,8 +128,9 @@ Composition boundaries must match results exhaustively and project them once int
 telemetry, and cleanup. Keep an outer exception boundary for defects, violated invariants, and unknown dependency
 failures. Terminal smoke assertions may throw when their only recovery behavior is to terminate the command.
 
-Tests must cover every success and failure variant, exact external projections, and representative unknown
-exceptions that prove they remain exceptional. Preserve cleanup behavior on both result and exception paths.
+Tests must cover every success and failure variant, trace and context behavior, exact external projections, and
+representative unknown exceptions that prove they remain exceptional and reach the outer reporter unchanged.
+Preserve cleanup behavior on both result and exception paths.
 
 ## Testing
 

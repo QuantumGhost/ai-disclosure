@@ -27,6 +27,7 @@ const EXPECTED_PRODUCTION_MODULES = [
 	"src/process/_serve.ts",
 	"src/process/_stdio.ts",
 	"src/process/main.ts",
+	"src/result/result.ts",
 	"src/smoke/_codex.ts",
 	"src/smoke/_json.ts",
 	"src/smoke/_plugin.ts",
@@ -46,6 +47,7 @@ const PUBLIC_ENTRY_MODULES = new Set([
 	"src/mcp/protocol.ts",
 	"src/model_context/model_context.ts",
 	"src/process/main.ts",
+	"src/result/result.ts",
 	"src/smoke/codex.ts",
 	"src/smoke/hosted.ts",
 	"src/smoke/plugin.ts",
@@ -53,13 +55,14 @@ const PUBLIC_ENTRY_MODULES = new Set([
 ]);
 
 const ALLOWED_PACKAGE_DEPENDENCIES = new Map<string, ReadonlySet<string>>([
-	["model_context", new Set()],
-	["mcp", new Set(["model_context"])],
-	["hosted", new Set(["mcp", "model_context"])],
-	["process", new Set(["hosted", "mcp", "model_context"])],
-	["deploy", new Set(["hosted", "mcp", "model_context", "process"])],
-	["smoke", new Set(["hosted", "mcp", "model_context", "process"])],
-	["tooling/lint", new Set()],
+	["result", new Set()],
+	["model_context", new Set(["result"])],
+	["mcp", new Set(["model_context", "result"])],
+	["hosted", new Set(["mcp", "model_context", "result"])],
+	["process", new Set(["hosted", "mcp", "model_context", "result"])],
+	["deploy", new Set(["hosted", "mcp", "model_context", "process", "result"])],
+	["smoke", new Set(["hosted", "mcp", "model_context", "process", "result"])],
+	["tooling/lint", new Set(["result"])],
 ]);
 
 const DenoInfoSchema = z.object({
@@ -231,7 +234,7 @@ function sourcePackageName(modulePath: string): string | null {
 async function assertPortablePackageSources(productionModules: readonly string[]): Promise<void> {
 	for (const modulePath of productionModules) {
 		const sourcePackage = sourcePackageName(modulePath);
-		if (sourcePackage !== "model_context" && sourcePackage !== "mcp") {
+		if (sourcePackage !== "result" && sourcePackage !== "model_context" && sourcePackage !== "mcp") {
 			continue;
 		}
 		const source = await Deno.readTextFile(modulePath);

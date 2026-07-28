@@ -1,6 +1,7 @@
-import { err, ok, type Result } from "neverthrow";
+import { err, ok } from "neverthrow";
 
 import { createDenoHostedRequestHandler, formatDenoHostedConfigFailure } from "../hosted/deno.ts";
+import { createErrorContext, type ErrorContext, type Result } from "../result/result.ts";
 
 const DEFAULT_HOST = "0.0.0.0";
 const DEFAULT_PORT = 8000;
@@ -14,12 +15,12 @@ export type SelfHostedListenerConfig = {
 	port: number;
 };
 
-export enum ListenerConfigFailureKind {
+export enum ListenerConfigFailureReason {
 	InvalidPort = "invalid_port",
 }
 
-export type ListenerConfigFailure = {
-	kind: ListenerConfigFailureKind.InvalidPort;
+export type ListenerConfigFailure = ErrorContext & {
+	reason: ListenerConfigFailureReason.InvalidPort;
 };
 
 export function readSelfHostedListenerConfig(
@@ -28,7 +29,10 @@ export function readSelfHostedListenerConfig(
 	const rawPort = environment.get("PORT");
 	const port = rawPort === undefined ? DEFAULT_PORT : Number(rawPort);
 	if (!Number.isInteger(port) || port < 0 || port > 65_535) {
-		return err({ kind: ListenerConfigFailureKind.InvalidPort });
+		return err({
+			...createErrorContext(new Error("Self-hosted listener port is invalid.")),
+			reason: ListenerConfigFailureReason.InvalidPort,
+		});
 	}
 
 	return ok({

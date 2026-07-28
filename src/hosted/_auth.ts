@@ -1,7 +1,8 @@
 import { errors, jwtVerify, type JWTVerifyOptions, type JWTVerifyResult } from "jose";
-import { err, errAsync, ok, type Result, ResultAsync } from "neverthrow";
+import { err, errAsync, ok, ResultAsync as NeverthrowResultAsync } from "neverthrow";
 import { z } from "zod";
 
+import { createErrorContext, type ErrorContext, type Result, type ResultAsync } from "../result/result.ts";
 import { AuthMode, type HostedRuntimeConfig } from "./_config.ts";
 
 const BEARER_PREFIX = "Bearer ";
@@ -41,12 +42,12 @@ export interface AuthenticationMiddleware {
 	<TResult>(next: HostedPostHandler<TResult>): AuthenticatedHostedPostHandler<TResult>;
 }
 
-export enum AuthenticationFailureKind {
-	AuthenticationRequired = "authentication_required",
+export enum AuthenticationRejection {
+	Required = "authentication_required",
 }
 
-export type AuthenticationFailure = {
-	kind: AuthenticationFailureKind.AuthenticationRequired;
+export type AuthenticationFailure = ErrorContext & {
+	rejection: AuthenticationRejection.Required;
 };
 
 export type JwtVerificationAdapter = (
@@ -77,7 +78,7 @@ export function createAuthenticationMiddleware(
 
 function createNoneAuthenticationMiddleware(): AuthenticationMiddleware {
 	return function wrap<TResult>(next: HostedPostHandler<TResult>): AuthenticatedHostedPostHandler<TResult> {
-		return (request) => ResultAsync.fromSafePromise(next(request));
+		return (request) => NeverthrowResultAsync.fromSafePromise(next(request));
 	};
 }
 
@@ -94,7 +95,7 @@ function createJwtAuthenticationMiddleware(
 				return errAsync(tokenResult.error);
 			}
 
-			return ResultAsync.fromPromise(
+			return NeverthrowResultAsync.fromPromise(
 				verificationAdapter(tokenResult.value, secret, {
 					algorithms: [JwtAlgorithm.Hs256],
 					issuer: config.jwtIssuer,
@@ -110,7 +111,7 @@ function createJwtAuthenticationMiddleware(
 			).andThen((verifiedJwt) => {
 				const claimsResult = VerifiedJwtClaimsSchema.safeParse(verifiedJwt.payload);
 				return claimsResult.success ? ok(undefined) : err(authenticationRequired());
-			}).andThen(() => ResultAsync.fromSafePromise(next(request)));
+			}).andThen(() => NeverthrowResultAsync.fromSafePromise(next(request)));
 		};
 	};
 }
@@ -128,5 +129,8 @@ function readBearerToken(authorizationHeader: string | null): Result<string, Aut
 }
 
 function authenticationRequired(): AuthenticationFailure {
-	return { kind: AuthenticationFailureKind.AuthenticationRequired };
+	return {
+		...createErrorContext(new Error("Authentication is required.")),
+		rejection: AuthenticationRejection.Required,
+	};
 }
