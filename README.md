@@ -336,6 +336,75 @@ The Codex smoke runner uses `temp/codex`, `--ephemeral`, `--ignore-user-config`,
 sandbox. It never changes the developer's normal Codex home. `temp/codex/auth.json` is a sensitive local
 prerequisite and must never be inspected, shared, or committed.
 
+## Autonomous tool-selection evaluation
+
+The explicit model-context selection evaluation measures whether Codex autonomously chooses
+`get_current_coding_agent_model` from natural-language intent. It does not name the tool in positive prompts and
+does not grade response prose. The existing `smoke:codex` task remains a protocol and metadata-propagation check
+whose prompt deliberately forces the tool call; its output is not autonomous-selection evidence.
+
+The evaluator requires the isolated Codex authentication file at `temp/codex/auth.json`. Copy or create that file
+through the normal Codex login flow without inspecting, sharing, or committing it. Configure an explicit endpoint
+and model matrix:
+
+```bash
+export MODEL_CONTEXT_EVAL_URL="https://ai-disclosure.quantumlab.app/mcp"
+export MODEL_CONTEXT_EVAL_MATRIX='[
+  {"model":"gpt-5.6-sol","reasoningEffort":"high"},
+  {"model":"gpt-5.6-terra","reasoningEffort":"medium"}
+]'
+export MODEL_CONTEXT_EVAL_TRIALS="1"
+export MODEL_CONTEXT_EVAL_TIMEOUT_MS="120000"
+deno task eval:model-context-tool-selection > temp/model-context-selection-report.json
+```
+
+The configuration boundary accepts these values:
+
+| Name                            | Required/default | Validation and behavior                                                     |
+| ------------------------------- | ---------------- | --------------------------------------------------------------------------- |
+| `MODEL_CONTEXT_EVAL_URL`        | Required         | HTTP(S) Streamable HTTP MCP endpoint; discovery runs before model inference |
+| `MODEL_CONTEXT_EVAL_AUTH_TOKEN` | Optional         | Bearer credential passed only through the isolated target MCP configuration |
+| `MODEL_CONTEXT_EVAL_MATRIX`     | Required         | JSON array of 1–8 unique non-empty `model` and `reasoningEffort` pairs      |
+| `MODEL_CONTEXT_EVAL_TRIALS`     | `1`              | Integer from 1 through 10                                                   |
+| `MODEL_CONTEXT_EVAL_CODEX_BIN`  | `codex`          | Codex executable without surrounding whitespace                             |
+| `MODEL_CONTEXT_EVAL_TIMEOUT_MS` | `120000`         | Per-trial timeout in milliseconds, from 1,000 through 600,000               |
+
+The committed task grants process permission only to `codex`. A custom `MODEL_CONTEXT_EVAL_CODEX_BIN` requires a
+manual `deno run` invocation whose `--allow-run` value names that executable. Every trial uses a fresh ephemeral
+session, ignores user configuration and repository rules, runs in a read-only sandbox, inherits only a small
+process-environment allowlist, and exposes only the evaluation MCP server. The optional bearer value, complete
+environment, prompts, and stderr are excluded from reports and expected-failure diagnostics.
+
+The versioned JSON report contains the corpus revision, target origin, discovered tool title, description, input
+schema and annotations, configured model matrix, trial count and timeout, per-trial case/model/reasoning identity,
+target call and valid-result counts, strict classifications, sanitized operational failures, aggregate and
+per-model confusion matrices, recall, precision, false-positive rate, and call-count distributions. Operational
+failures are excluded from selection denominators but make the run unsuccessful. A positive case passes strictly
+only with exactly one completed valid target call; a negative case passes only with zero target calls.
+
+Evaluation cost scales as `corpus cases × model configurations × trials`. Discovery is performed before inference
+to catch missing tools and stale metadata without model cost. Compare baseline and candidate reports only when the
+corpus revision, complete model matrix, reasoning efforts, and trial count are identical. Keep reports under the
+ignored `temp/` directory or another non-source evidence store; they can contain model identifiers and endpoint
+origins even though credentials are excluded.
+
+### Current model-selection limitation
+
+The `model-context-selection-v1` evaluation run on 2026-07-28 used one trial for each case with `gpt-5.4/high`,
+`gpt-5.5/high`, `gpt-5.6-sol/high`, and `gpt-5.6-terra/medium`. The original return-oriented metadata selected the
+tool once across 32 observed positive cases. The final intent-oriented description selected it zero times across
+the same 32 positive cases, including after the description alone was strengthened to make current-turn identity
+resolution mandatory. Neither candidate produced a false positive. The final run completed 51 of 52 trials and
+recorded one `gpt-5.4/high` timeout on the repository-configuration boundary case.
+
+A forced-call control using the same isolated Codex home, `gpt-5.6-sol/high` configuration, MCP injection, and
+local candidate endpoint completed one target call with a valid structured result. Discovery and server logs also
+confirmed that every natural-language trial received the advertised tool metadata. This isolates the remaining
+failure to autonomous tool-selection behavior in the evaluated Codex models rather than MCP reachability, metadata
+discovery, or the response contract. Description-only metadata cannot currently guarantee selection for these
+self-identification prompts; workflows that must name the model continue to call the tool explicitly as required by
+the AI disclosure skill.
+
 ## Troubleshooting
 
 - `401 Authentication required`: confirm the bearer value is a non-expired HS256 JWT with the configured issuer and

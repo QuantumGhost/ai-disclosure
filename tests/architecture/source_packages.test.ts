@@ -7,6 +7,16 @@ const EXPECTED_PRODUCTION_MODULES = [
 	"src/deploy/_target.ts",
 	"src/deploy/cloudflare_command.ts",
 	"src/deploy/deno_command.ts",
+	"src/evaluation/_codex.ts",
+	"src/evaluation/_config.ts",
+	"src/evaluation/_corpus.ts",
+	"src/evaluation/_events.ts",
+	"src/evaluation/_failure.ts",
+	"src/evaluation/_json.ts",
+	"src/evaluation/_preflight.ts",
+	"src/evaluation/_report.ts",
+	"src/evaluation/_runner.ts",
+	"src/evaluation/model_context_tool_selection.ts",
 	"src/hosted/_auth.ts",
 	"src/hosted/_bindings.ts",
 	"src/hosted/_config.ts",
@@ -40,6 +50,7 @@ const EXPECTED_PRODUCTION_MODULES = [
 const PUBLIC_ENTRY_MODULES = new Set([
 	"src/deploy/cloudflare_command.ts",
 	"src/deploy/deno_command.ts",
+	"src/evaluation/model_context_tool_selection.ts",
 	"src/hosted/cloudflare.ts",
 	"src/hosted/config.ts",
 	"src/hosted/deno.ts",
@@ -61,6 +72,7 @@ const ALLOWED_PACKAGE_DEPENDENCIES = new Map<string, ReadonlySet<string>>([
 	["hosted", new Set(["mcp", "model_context", "result"])],
 	["process", new Set(["hosted", "mcp", "model_context", "result"])],
 	["deploy", new Set(["hosted", "mcp", "model_context", "process", "result"])],
+	["evaluation", new Set(["mcp", "model_context", "result"])],
 	["smoke", new Set(["hosted", "mcp", "model_context", "process", "result"])],
 	["tooling/lint", new Set(["result"])],
 ]);
@@ -156,6 +168,7 @@ function assertRootEntrypointDependencies(graph: ReadonlyMap<string, ReadonlySet
 		"src/hosted/deno.ts",
 	]);
 	assertEquals(collectReachablePackages(graph, "serverless.ts").has("process"), false);
+	assertEquals(collectReachablePackages(graph, "serverless.ts").has("evaluation"), false);
 }
 
 function assertPackageDependencies(graph: ReadonlyMap<string, ReadonlySet<string>>): void {

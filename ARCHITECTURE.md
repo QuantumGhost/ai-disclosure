@@ -34,6 +34,7 @@ cross-cutting tests use public package modules or the root runtime entrypoints.
 | `src/hosted/`        | `config.ts`, `deno.ts`, `cloudflare.ts`    | Hosted configuration failures, HTTP policy, and separate Deno and Cloudflare delivery graphs         |
 | `src/process/`       | `main.ts`                                  | Deno process-mode selection, local context fallback, stdio, listener, signal, and lifecycle adapters |
 | `src/deploy/`        | `deno_command.ts`, `cloudflare_command.ts` | Deployment command entrypoints and private argument builders                                         |
+| `src/evaluation/`    | `model_context_tool_selection.ts`          | Deno-only autonomous model-context tool-selection evaluation and report generation                   |
 | `src/smoke/`         | `hosted.ts`, `codex.ts`, `plugin.ts`       | Hosted, Codex, and Plugin smoke command entrypoints and private smoke support                        |
 | `src/tooling/lint/`  | `plugin.ts`                                | Repository-local lint rules and fixtures                                                             |
 
@@ -50,9 +51,10 @@ model_context <- mcp <- hosted <- process
 consumes an expected failure may depend on its public entry module; this does not change the runtime dependency
 direction above. Beyond this foundation, `model_context` has no repository package dependency; `mcp` may depend on
 `model_context`; `hosted` may depend on `mcp` and `model_context`; and `process` may depend on all three
-lower-level runtime packages. Deployment, smoke, and lint tooling may consume public runtime interfaces, but
-runtime packages never depend on tooling. A cross-package production import must target one of the public entry
-modules listed above.
+lower-level runtime packages. Deployment, evaluation, smoke, and lint tooling may consume public runtime
+interfaces, but runtime packages never depend on tooling. The evaluation package may depend only on `mcp`,
+`model_context`, and `result`; it is excluded from the `serverless.ts` dependency graph and every Cloudflare
+bundle. A cross-package production import must target one of the public entry modules listed above.
 
 ## System boundaries
 
@@ -280,6 +282,18 @@ that creates the cached handler.
 Shared unit and integration suites cover context parsing, transport-neutral server behavior, HTTP security, request
 isolation, Deno and Cloudflare binding equivalence, stdio regressions, listener lifecycle, and deployment
 manifests.
+
+`src/evaluation/model_context_tool_selection.ts` is a Deno-only tooling entrypoint for autonomous tool-selection
+evidence. Its package-private modules own the versioned prompt corpus, environment and argument isolation, MCP
+discovery preflight, Codex JSONL parsing, operational failures, strict trial classification, and versioned reports.
+Every trial starts a fresh ephemeral Codex session, ignores developer configuration and repository rules, uses a
+read-only sandbox, and configures only the evaluation MCP server. The package is never imported by production
+runtime packages, root runtime entrypoints, or the Cloudflare bundle.
+
+Live selection evaluation is intentionally separate from deterministic verification. Unit tests cover the corpus,
+configuration, argument construction, event parsing, classification, and metrics without launching model inference.
+The explicit `eval:model-context-tool-selection` task performs discovery and sequential model trials only when a
+contributor supplies a target endpoint and model matrix.
 
 `src/smoke/hosted.ts` exercises a running endpoint at the protocol boundary. It verifies status semantics,
 concurrent isolation, absent session headers, and cold-start, initialize, and tool-call latency thresholds.

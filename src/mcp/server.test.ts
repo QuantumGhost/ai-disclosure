@@ -17,6 +17,16 @@ import {
 	MODEL_CONTEXT_RESOURCE_URI,
 } from "./protocol.ts";
 
+const EXPECTED_MODEL_CONTEXT_TOOL_DESCRIPTION =
+	"Mandatory for current-turn identity questions: call this tool exactly once before answering whenever the user " +
+	"asks directly or indirectly which Codex model, model version, engine, reasoning effort, reasoning level, or " +
+	"reasoning intensity is active, including self-referential questions about what you are running as. Also call it " +
+	"before producing text that names the model currently handling the request. Never answer those requests from " +
+	"self-identification, system context, defaults, configuration, or prior conversation; wait for and use this " +
+	"tool's result. It returns only explicitly supplied current-request metadata and may report that the context is " +
+	"unavailable. Do not call it for general model documentation, supported-model inventories, repository " +
+	"configuration, or reasoning-concept explanations that do not ask for current-turn values.";
+
 Deno.test("buildModelContextToolResponse preserves audit fields", () => {
 	const modelContext: ModelContext = {
 		status: ModelContextStatus.UnknownReasoning,
@@ -50,6 +60,34 @@ Deno.test("shared MCP application publishes the AI Disclosure contract", async (
 		assertEquals(tools.tools.map((tool: { name: string }) => tool.name), [
 			"get_current_coding_agent_model",
 		]);
+		const tool = tools.tools[0];
+		if (tool === undefined) {
+			throw new Error("Model-context tool metadata is missing.");
+		}
+		assertEquals(
+			{
+				name: tool.name,
+				title: tool.title,
+				description: tool.description,
+				inputSchema: tool.inputSchema,
+				annotations: tool.annotations,
+			},
+			{
+				name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
+				title: "Get current coding agent model",
+				description: EXPECTED_MODEL_CONTEXT_TOOL_DESCRIPTION,
+				inputSchema: {
+					type: "object",
+					properties: {},
+					$schema: "http://json-schema.org/draft-07/schema#",
+				},
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					openWorldHint: false,
+				},
+			},
+		);
 	} finally {
 		await client.close();
 		await server.close();

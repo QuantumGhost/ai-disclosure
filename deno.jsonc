@@ -1,11 +1,11 @@
 {
 	"tasks": {
-		"check": "deno check main.ts serverless.ts src/deploy/cloudflare_command.ts src/deploy/deno_command.ts src/smoke/hosted.ts src/smoke/codex.ts src/smoke/plugin.ts",
+		"check": "deno check main.ts serverless.ts src/deploy/cloudflare_command.ts src/deploy/deno_command.ts src/evaluation/model_context_tool_selection.ts src/smoke/hosted.ts src/smoke/codex.ts src/smoke/plugin.ts",
 		"lint": "deno lint",
 		"test": "deno task test:unit && deno task test:integration",
-		"test:unit": "deno test --coverage=coverage/unit --clean --coverage-raw-data-only src/model_context/model_context.test.ts src/mcp/_request_metadata.test.ts src/mcp/server.test.ts src/result/result.test.ts src/process/_model_context.test.ts src/process/_mode.test.ts src/process/_serve.test.ts src/deploy/_cloudflare.test.ts src/deploy/_deno.test.ts src/hosted/auth.test.ts src/hosted/config.test.ts src/hosted/_request.test.ts src/hosted/handler.test.ts src/hosted/adapters.test.ts src/smoke/_codex.test.ts src/smoke/_plugin.test.ts src/tooling/lint/plugin.test.ts",
+		"test:unit": "deno test --coverage=coverage/unit --clean --coverage-raw-data-only src/model_context/model_context.test.ts src/mcp/_request_metadata.test.ts src/mcp/server.test.ts src/result/result.test.ts src/process/_model_context.test.ts src/process/_mode.test.ts src/process/_serve.test.ts src/deploy/_cloudflare.test.ts src/deploy/_deno.test.ts src/evaluation/_codex.test.ts src/evaluation/_config.test.ts src/evaluation/_corpus.test.ts src/evaluation/_events.test.ts src/evaluation/_report.test.ts src/hosted/auth.test.ts src/hosted/config.test.ts src/hosted/_request.test.ts src/hosted/handler.test.ts src/hosted/adapters.test.ts src/smoke/_codex.test.ts src/smoke/_plugin.test.ts src/tooling/lint/plugin.test.ts",
 		"test:integration": "deno test --coverage=coverage/integration --clean --coverage-raw-data-only --allow-env --allow-read --allow-write=./tmp --allow-run=deno --allow-net=127.0.0.1 tests/",
-		"coverage:prepare": "deno cache --frozen main.ts serverless.ts src/deploy/_cloudflare.ts src/deploy/cloudflare_command.ts src/deploy/_deno.ts src/deploy/deno_command.ts src/smoke/hosted.ts src/smoke/codex.ts src/smoke/plugin.ts src/tooling/lint/plugin.ts",
+		"coverage:prepare": "deno cache --frozen main.ts serverless.ts src/deploy/_cloudflare.ts src/deploy/cloudflare_command.ts src/deploy/_deno.ts src/deploy/deno_command.ts src/evaluation/model_context_tool_selection.ts src/smoke/hosted.ts src/smoke/codex.ts src/smoke/plugin.ts src/tooling/lint/plugin.ts",
 		"coverage:unit": "deno task coverage:prepare && deno coverage --threshold=90 coverage/unit/",
 		"coverage:integration": "deno task coverage:prepare && deno coverage --threshold=80 coverage/integration/",
 		"fmt": "deno fmt",
@@ -14,6 +14,7 @@
 		"smoke:hosted": "deno run --allow-env --allow-net src/smoke/hosted.ts",
 		"smoke:codex": "deno run --allow-env --allow-net --allow-run=codex --allow-read=temp/codex src/smoke/codex.ts",
 		"smoke:plugin": "deno run --allow-env --allow-read --allow-write=./tmp --allow-run=codex src/smoke/plugin.ts",
+		"eval:model-context-tool-selection": "deno run --allow-env=MODEL_CONTEXT_EVAL_URL,MODEL_CONTEXT_EVAL_AUTH_TOKEN,MODEL_CONTEXT_EVAL_MATRIX,MODEL_CONTEXT_EVAL_TRIALS,MODEL_CONTEXT_EVAL_CODEX_BIN,MODEL_CONTEXT_EVAL_TIMEOUT_MS,PATH,TMPDIR,TMP,TEMP,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY,http_proxy,https_proxy,all_proxy,no_proxy,SSL_CERT_FILE,SSL_CERT_DIR --allow-net --allow-run=codex --allow-read=temp/codex/auth.json src/evaluation/model_context_tool_selection.ts",
 		"deploy:deno": "deno run --allow-env=DENO_DEPLOY_ORG,DENO_DEPLOY_APP --allow-run=deno src/deploy/deno_command.ts",
 		"deploy:cloudflare": "deno run --allow-env=CLOUDFLARE_WORKER_NAME --allow-run=deno src/deploy/cloudflare_command.ts"
 	},
@@ -54,6 +55,7 @@
 	},
 	"imports": {
 		"@modelcontextprotocol/sdk/client/index.js": "npm:@modelcontextprotocol/sdk@^1.20.0/client/index.js",
+		"@modelcontextprotocol/sdk/client/streamableHttp.js": "npm:@modelcontextprotocol/sdk@^1.20.0/client/streamableHttp.js",
 		"@modelcontextprotocol/sdk/client/stdio.js": "npm:@modelcontextprotocol/sdk@^1.20.0/client/stdio.js",
 		"@modelcontextprotocol/sdk/inMemory.js": "npm:@modelcontextprotocol/sdk@^1.20.0/inMemory.js",
 		"@modelcontextprotocol/sdk/server/mcp.js": "npm:@modelcontextprotocol/sdk@^1.20.0/server/mcp.js",

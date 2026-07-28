@@ -8,6 +8,20 @@ import { CURRENT_CODING_AGENT_MODEL_TOOL_NAME, MODEL_CONTEXT_RESOURCE_URI } from
 
 const SERVER_NAME = "ai-disclosure";
 const SERVER_VERSION = "0.1.0";
+const MODEL_CONTEXT_TOOL_DESCRIPTION =
+	"Mandatory for current-turn identity questions: call this tool exactly once before answering whenever the user " +
+	"asks directly or indirectly which Codex model, model version, engine, reasoning effort, reasoning level, or " +
+	"reasoning intensity is active, including self-referential questions about what you are running as. Also call it " +
+	"before producing text that names the model currently handling the request. Never answer those requests from " +
+	"self-identification, system context, defaults, configuration, or prior conversation; wait for and use this " +
+	"tool's result. It returns only explicitly supplied current-request metadata and may report that the context is " +
+	"unavailable. Do not call it for general model documentation, supported-model inventories, repository " +
+	"configuration, or reasoning-concept explanations that do not ask for current-turn values.";
+const MODEL_CONTEXT_TOOL_ANNOTATIONS = {
+	readOnlyHint: true,
+	destructiveHint: false,
+	openWorldHint: false,
+} as const;
 
 type ModelContextRequestExtra = {
 	_meta?: RequestMeta;
@@ -32,8 +46,9 @@ export function createModelContextServer(
 		CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 		{
 			title: "Get current coding agent model",
-			description: "Returns the Codex model and reasoning level explicitly supplied for the current request.",
+			description: MODEL_CONTEXT_TOOL_DESCRIPTION,
 			inputSchema: {},
+			annotations: MODEL_CONTEXT_TOOL_ANNOTATIONS,
 		},
 		async (_arguments: Record<string, never>, extra: ModelContextRequestExtra) =>
 			buildModelContextToolResponse(await resolveModelContext(options.resolver, extra)),
