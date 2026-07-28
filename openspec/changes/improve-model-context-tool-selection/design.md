@@ -175,6 +175,30 @@ changed prompt set. If the candidate still misses cases, the description may be 
 same evaluation repeated. Server instructions or title changes require a separate explicit design decision rather
 than being silently bundled into the first candidate.
 
+### Isolate direct description exposure from deferred discovery
+
+The initial evidence showed no candidate recall improvement, but Codex 0.145 marks ordinary MCP tools as deferred
+for every evaluated model because each model advertises tool-search support. MCP discovery proves that Codex fetched
+the descriptor; it does not prove that the target description appeared in the first model request. The stable
+`codex exec --json` projection also omits internal tool-search calls, so the repository cannot reliably infer that
+first discovery transition from its current event stream.
+
+The follow-up evaluation therefore controls the exposure boundary instead of parsing undocumented diagnostics. It
+adds a closed `deferred` versus `direct` evaluation setting. `deferred` preserves the original Codex behavior.
+`direct` configures both supported spellings of the isolated evaluation namespace as direct-only, which makes the
+target declaration model-visible without changing the corpus prompt, tool name, schema, approval policy, endpoint,
+model matrix, or reasoning effort. The report records the exposure mode and uses a new report version so direct and
+deferred evidence cannot be confused.
+
+This experiment answers whether the description affects selection once it is present on the model-visible surface;
+it does not claim that direct exposure represents Codex's default product behavior. A later experiment may add MCP
+server instructions to influence deferred discovery, but that is a different treatment and is not bundled here.
+
+The original report and the three original JSON artifacts remain immutable evidence. Follow-up baseline and
+candidate runs must write to new paths under a separately named evidence directory. The evaluator continues to emit
+JSON on stdout and does not own artifact persistence, so the run procedure must create a previously absent directory
+before redirecting either output.
+
 ## Risks / Trade-offs
 
 - [Model output is non-deterministic] -> Keep live evaluation outside deterministic tests, support repeated trials,
@@ -192,6 +216,11 @@ than being silently bundled into the first candidate.
 - [The existing isolated authentication home is shared across sequential trials] -> Use fresh ephemeral sessions and
   no mutable plugin configuration; revisit per-trial homes only if evidence shows authentication state leaks into
   selection.
+- [Direct-only namespaces rely on Codex model-visible namespace normalization] -> Configure both the legacy
+  `mcp__model_context_evaluation` namespace and the non-prefixed `model_context_evaluation` namespace, and cover the
+  exact override with deterministic argument tests.
+- [Earlier evidence could be overwritten or conflated] -> Keep the original files untouched, emit the exposure mode
+  in version 2 reports, and create a new evidence directory that must not already exist.
 - [The evaluation package adds Deno-only process code] -> Keep it in an explicit tooling package outside every
   production and Cloudflare dependency graph.
 
@@ -205,6 +234,8 @@ than being silently bundled into the first candidate.
 4. Deploy or start the candidate endpoint and run the same evaluation inputs; compare per-case, per-model, and
    aggregate observations with the baseline.
 5. Run repository formatting, lint, type checking, deterministic tests, and unit/integration coverage verification.
+6. Add the exposure-controlled configuration and report field, then run separately recorded direct-exposure baseline
+   and candidate evaluations without modifying the original evidence files.
 
 Rollback consists of restoring the previous description and annotations. The evaluator is additive and can remain in
 place to measure a rollback or later metadata candidates. No response data, persistent state, or client configuration

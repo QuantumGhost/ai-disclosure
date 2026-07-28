@@ -75,3 +75,18 @@
   `deno task coverage:unit` and `deno task coverage:integration`.
 - [x] 6.3 Run the existing hosted, Codex protocol, and plugin smoke paths applicable to the selected candidate endpoint,
   and confirm their transport and packaging evidence remains distinct from the new selection report.
+
+## 7. Exposure-Controlled Follow-up Evaluation
+
+- [x] 7.1 Add failing configuration and Codex argument tests for a closed deferred/direct exposure mode, default
+  deferred behavior, and direct-only overrides for both evaluation namespace spellings.
+- [x] 7.2 Implement the exposure configuration boundary and isolated Codex direct-only namespace arguments without
+  changing prompts, target approval, authentication, or developer configuration isolation.
+- [x] 7.3 Add a failing report-construction test that requires the selected exposure mode in an additive version 2
+  report, then propagate the setting through the runner and command environment.
+- [x] 7.4 Update evaluator documentation and task permissions for the new setting, including the limitation that
+  stable Codex JSON events do not expose the internal tool-search transition.
+- [x] 7.5 Run the direct-exposure baseline and candidate evaluations with the original corpus, model matrix, reasoning
+  efforts, trial count, and timeout; write both results to a new evidence directory without modifying prior reports.
+- [x] 7.6 Record the follow-up results in a separate report and run formatting, lint, type checking, deterministic
+  tests, and applicable coverage verification.

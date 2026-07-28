@@ -18,6 +18,8 @@ tool selection.
   cases, with deterministic unit coverage for corpus validation and result scoring.
 - Keep the existing protocol smoke tests as transport and metadata-propagation checks rather than treating them as
   tool-selection evidence.
+- Add a follow-up exposure-controlled evaluation that distinguishes Codex's default deferred MCP discovery path from
+  a direct model-visible tool declaration, and records the selected exposure mode in each new report.
 
 ## Capabilities
 
@@ -40,3 +42,5 @@ tool selection.
   prompt.
 - Does not add a framework, change hosted authentication, alter request metadata handling, or make model-dependent
   evaluation results a deterministic unit-test requirement.
+- Preserves the original baseline and candidate evidence unchanged; exposure-controlled runs use separately named
+  report artifacts and an additive report schema.

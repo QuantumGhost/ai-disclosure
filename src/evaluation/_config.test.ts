@@ -7,6 +7,7 @@ import {
 	EvaluationAuthenticationMode,
 	parseEvaluationConfig,
 } from "./_config.ts";
+import { DEFAULT_TOOL_EXPOSURE, EvaluationToolExposure } from "./_exposure.ts";
 import { EvaluationConfigSetting, EvaluationFailureReason } from "./_failure.ts";
 
 const MODEL_MATRIX = JSON.stringify([
@@ -22,6 +23,7 @@ Deno.test("parseEvaluationConfig parses explicit evaluation settings and bearer 
 		trialCount: "3",
 		codexBin: "/opt/bin/codex-eval",
 		timeoutMs: "45000",
+		toolExposure: "direct",
 	});
 
 	assert(result.isOk());
@@ -37,6 +39,7 @@ Deno.test("parseEvaluationConfig parses explicit evaluation settings and bearer 
 	assertEquals(result.value.trialCount, 3);
 	assertEquals(result.value.codexBin, "/opt/bin/codex-eval");
 	assertEquals(result.value.timeoutMs, 45_000);
+	assertEquals(result.value.toolExposure, EvaluationToolExposure.Direct);
 });
 
 Deno.test("parseEvaluationConfig defaults non-matrix settings and represents absent authentication explicitly", () => {
@@ -50,6 +53,28 @@ Deno.test("parseEvaluationConfig defaults non-matrix settings and represents abs
 	assertEquals(result.value.trialCount, DEFAULT_TRIAL_COUNT);
 	assertEquals(result.value.codexBin, DEFAULT_CODEX_BIN);
 	assertEquals(result.value.timeoutMs, DEFAULT_TIMEOUT_MS);
+	assertEquals(result.value.toolExposure, DEFAULT_TOOL_EXPOSURE);
+});
+
+Deno.test("parseEvaluationConfig accepts only deferred or direct tool exposure", () => {
+	const directInput = {
+		targetUrl: "https://example.com/mcp",
+		modelMatrixJson: MODEL_MATRIX,
+		toolExposure: "direct",
+	};
+	const directResult = parseEvaluationConfig(directInput);
+
+	assert(directResult.isOk());
+	assertEquals(directResult.value.toolExposure, EvaluationToolExposure.Direct);
+
+	const invalidInput = {
+		...directInput,
+		toolExposure: "sometimes",
+	};
+	assertConfigFailure(
+		parseEvaluationConfig(invalidInput),
+		EvaluationConfigSetting.ToolExposure,
+	);
 });
 
 Deno.test("parseEvaluationConfig rejects invalid URLs, credentials, executables, and numeric bounds", () => {

@@ -121,3 +121,32 @@ MUST NOT be included in the deterministic unit or integration test tasks or thei
 
 - **WHEN** the explicit model-context selection evaluation task is run with a target endpoint and model matrix
 - **THEN** it launches the isolated Codex trials and emits the machine-readable selection report
+
+### Requirement: Control and record MCP tool exposure
+
+The evaluation SHALL accept a closed deferred or direct tool-exposure mode and SHALL record that mode in its report.
+Deferred mode MUST preserve Codex's normal tool-search-mediated MCP exposure. Direct mode MUST configure only the
+isolated evaluation MCP namespace as directly model-visible while preserving the corpus prompt, target contract,
+approval policy, endpoint configuration, model configuration, and reasoning effort.
+
+#### Scenario: Contributor measures direct description exposure
+
+- **WHEN** the evaluator runs in direct exposure mode
+- **THEN** every Codex trial receives a direct-only namespace override for both supported evaluation namespace
+  spellings and the report identifies the run as direct exposure
+
+#### Scenario: Contributor preserves the original discovery path
+
+- **WHEN** no exposure mode is supplied or deferred mode is selected
+- **THEN** the evaluator adds no direct-only namespace override and the report identifies the run as deferred exposure
+
+### Requirement: Preserve prior evaluation evidence
+
+The follow-up exposure-controlled evaluation SHALL retain the original baseline, candidate, and mandatory-candidate
+reports unchanged. New baseline and candidate evidence MUST be written under separately named paths and MUST remain
+comparable through the same corpus revision, model matrix, reasoning efforts, trial count, and timeout.
+
+#### Scenario: Follow-up evidence is recorded
+
+- **WHEN** direct-exposure baseline and candidate runs are executed
+- **THEN** each run writes a new machine-readable report without replacing any earlier evaluation artifact

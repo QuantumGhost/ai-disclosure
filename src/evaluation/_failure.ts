@@ -6,6 +6,7 @@ export enum EvaluationConfigSetting {
 	ModelMatrix = "MODEL_CONTEXT_EVAL_MATRIX",
 	TargetUrl = "MODEL_CONTEXT_EVAL_URL",
 	TimeoutMs = "MODEL_CONTEXT_EVAL_TIMEOUT_MS",
+	ToolExposure = "MODEL_CONTEXT_EVAL_TOOL_EXPOSURE",
 	TrialCount = "MODEL_CONTEXT_EVAL_TRIALS",
 }
 

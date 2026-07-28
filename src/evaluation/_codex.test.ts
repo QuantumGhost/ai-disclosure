@@ -1,12 +1,13 @@
 import { assertArrayIncludes, assertEquals } from "@std/assert";
 
-import { EvaluationAuthenticationMode } from "./_config.ts";
+import { type EvaluationAuthentication, EvaluationAuthenticationMode } from "./_config.ts";
 import {
 	buildCodexTrialArgs,
 	CODEX_EVALUATION_AUTH_TOKEN_ENVIRONMENT_VARIABLE,
 	createCodexTrialEnvironment,
 } from "./_codex.ts";
 import { EVALUATION_MCP_SERVER_NAME } from "./_events.ts";
+import { EvaluationToolExposure } from "./_exposure.ts";
 
 Deno.test("buildCodexTrialArgs creates an ephemeral isolated target-only evaluation", () => {
 	const prompt = "Which model is active?\nKeep the answer concise.";
@@ -20,6 +21,7 @@ Deno.test("buildCodexTrialArgs creates an ephemeral isolated target-only evaluat
 		model: "gpt-5.6-sol",
 		reasoningEffort: "high",
 		prompt,
+		toolExposure: EvaluationToolExposure.Deferred,
 	});
 
 	assertArrayIncludes(args, [
@@ -63,9 +65,29 @@ Deno.test("buildCodexTrialArgs omits bearer configuration when authentication is
 		model: "gpt-5.6-terra",
 		reasoningEffort: "medium",
 		prompt: "Explain reasoning effort in general.",
+		toolExposure: EvaluationToolExposure.Deferred,
 	});
 
 	assertEquals(args.some((argument) => argument.includes("bearer_token")), false);
+});
+
+Deno.test("buildCodexTrialArgs makes both evaluation namespaces directly model-visible", () => {
+	const authentication: EvaluationAuthentication = { mode: EvaluationAuthenticationMode.None };
+	const directOptions = {
+		cwd: "/workspace/repository",
+		targetUrl: new URL("http://127.0.0.1:8000/mcp"),
+		authentication,
+		model: "gpt-5.6-sol",
+		reasoningEffort: "high",
+		prompt: "Which model is active?",
+		toolExposure: EvaluationToolExposure.Direct,
+	};
+	const args = buildCodexTrialArgs(directOptions);
+
+	assertArrayIncludes(args, [
+		'code_mode.direct_only_tool_namespaces=["mcp__model_context_evaluation","model_context_evaluation"]',
+	]);
+	assertEquals(args.at(-1), directOptions.prompt);
 });
 
 Deno.test("createCodexTrialEnvironment isolates Codex state and allowlists inherited process settings", () => {

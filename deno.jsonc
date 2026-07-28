@@ -14,7 +14,7 @@
 		"smoke:hosted": "deno run --allow-env --allow-net src/smoke/hosted.ts",
 		"smoke:codex": "deno run --allow-env --allow-net --allow-run=codex --allow-read=temp/codex src/smoke/codex.ts",
 		"smoke:plugin": "deno run --allow-env --allow-read --allow-write=./tmp --allow-run=codex src/smoke/plugin.ts",
-		"eval:model-context-tool-selection": "deno run --allow-env=MODEL_CONTEXT_EVAL_URL,MODEL_CONTEXT_EVAL_AUTH_TOKEN,MODEL_CONTEXT_EVAL_MATRIX,MODEL_CONTEXT_EVAL_TRIALS,MODEL_CONTEXT_EVAL_CODEX_BIN,MODEL_CONTEXT_EVAL_TIMEOUT_MS,PATH,TMPDIR,TMP,TEMP,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY,http_proxy,https_proxy,all_proxy,no_proxy,SSL_CERT_FILE,SSL_CERT_DIR --allow-net --allow-run=codex --allow-read=temp/codex/auth.json src/evaluation/model_context_tool_selection.ts",
+		"eval:model-context-tool-selection": "deno run --allow-env=MODEL_CONTEXT_EVAL_URL,MODEL_CONTEXT_EVAL_AUTH_TOKEN,MODEL_CONTEXT_EVAL_MATRIX,MODEL_CONTEXT_EVAL_TRIALS,MODEL_CONTEXT_EVAL_CODEX_BIN,MODEL_CONTEXT_EVAL_TIMEOUT_MS,MODEL_CONTEXT_EVAL_TOOL_EXPOSURE,PATH,TMPDIR,TMP,TEMP,HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY,http_proxy,https_proxy,all_proxy,no_proxy,SSL_CERT_FILE,SSL_CERT_DIR --allow-net --allow-run=codex --allow-read=temp/codex/auth.json src/evaluation/model_context_tool_selection.ts",
 		"deploy:deno": "deno run --allow-env=DENO_DEPLOY_ORG,DENO_DEPLOY_APP --allow-run=deno src/deploy/deno_command.ts",
 		"deploy:cloudflare": "deno run --allow-env=CLOUDFLARE_WORKER_NAME --allow-run=deno src/deploy/cloudflare_command.ts"
 	},

@@ -2,6 +2,7 @@ import { assert, assertEquals } from "@std/assert";
 
 import { createErrorContext } from "../result/result.ts";
 import { SelectionCategory, SelectionExpectation } from "./_corpus.ts";
+import { EvaluationToolExposure } from "./_exposure.ts";
 import { EvaluationFailureReason } from "./_failure.ts";
 import {
 	aggregateSelectionMetrics,
@@ -170,13 +171,14 @@ Deno.test("buildEvaluationReport preserves partial observations and sanitizes op
 		modelMatrix: [{ model: "model-a", reasoningEffort: "high" }],
 		trialCount: 1,
 		timeoutMs: 30_000,
+		toolExposure: EvaluationToolExposure.Deferred,
 		trials: [
 			completedTrial("model-a", "high", SelectionExpectation.Call, 2),
 			operationalFailure("model-a", "high"),
 		],
 	});
 
-	assertEquals(report.reportVersion, EvaluationReportVersion.V1);
+	assertEquals(report.reportVersion, EvaluationReportVersion.V2);
 	assertEquals(report.status, EvaluationRunStatus.Failed);
 	assertEquals(report.metrics.operationalFailureCount, 1);
 	assertEquals(report.totalTargetCallCount, 2);
@@ -210,6 +212,7 @@ Deno.test("buildEvaluationReport passes only when every configured trial passes 
 		modelMatrix: [{ model: "model-a", reasoningEffort: "high" }],
 		trialCount: 1,
 		timeoutMs: 30_000,
+		toolExposure: EvaluationToolExposure.Deferred,
 		trials: [
 			completedTrial("model-a", "high", SelectionExpectation.Call, 1),
 			completedTrial("model-a", "high", SelectionExpectation.DoNotCall, 0),
@@ -220,6 +223,27 @@ Deno.test("buildEvaluationReport passes only when every configured trial passes 
 		report.trials.every((trial) => trial.trialState === TrialState.Completed && trial.classification.strictPassed),
 	);
 	assertEquals(report.status, EvaluationRunStatus.Passed);
+});
+
+Deno.test("buildEvaluationReport records direct tool exposure in a version 2 report", () => {
+	const reportInput = {
+		generatedAt: "2026-07-28T00:00:00.000Z",
+		corpusRevision: "model-context-selection-v1",
+		targetOrigin: "https://example.com",
+		tool: {
+			name: "get_current_coding_agent_model",
+			inputSchema: {},
+		},
+		modelMatrix: [{ model: "model-a", reasoningEffort: "high" }],
+		trialCount: 1,
+		timeoutMs: 30_000,
+		toolExposure: EvaluationToolExposure.Direct,
+		trials: [completedTrial("model-a", "high", SelectionExpectation.Call, 1)],
+	};
+	const report = buildEvaluationReport(reportInput);
+
+	assertEquals(report.reportVersion, EvaluationReportVersion.V2);
+	assertEquals(report.configuration.toolExposure, EvaluationToolExposure.Direct);
 });
 
 function completedTrial(

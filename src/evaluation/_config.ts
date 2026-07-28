@@ -2,6 +2,7 @@ import { err, ok } from "neverthrow";
 import { z } from "zod";
 
 import { createErrorContext, type Result } from "../result/result.ts";
+import { DEFAULT_TOOL_EXPOSURE, EvaluationToolExposure } from "./_exposure.ts";
 import { EvaluationConfigSetting, type EvaluationFailure, EvaluationFailureReason } from "./_failure.ts";
 import type { ModelConfiguration } from "./_report.ts";
 
@@ -30,6 +31,7 @@ export type EvaluationConfigInput = {
 	trialCount?: string;
 	codexBin?: string;
 	timeoutMs?: string;
+	toolExposure?: string;
 };
 
 export type EvaluationConfig = {
@@ -39,6 +41,7 @@ export type EvaluationConfig = {
 	trialCount: number;
 	codexBin: string;
 	timeoutMs: number;
+	toolExposure: EvaluationToolExposure;
 };
 
 const TargetUrlSchema = z.string().url().refine((value) => {
@@ -52,6 +55,7 @@ const EvaluationConfigFieldsSchema = z.object({
 	trialCount: z.coerce.number().int().min(1).max(MAX_TRIAL_COUNT).default(DEFAULT_TRIAL_COUNT),
 	codexBin: z.string().min(1).refine((value) => value.trim() === value).default(DEFAULT_CODEX_BIN),
 	timeoutMs: z.coerce.number().int().min(MIN_TIMEOUT_MS).max(MAX_TIMEOUT_MS).default(DEFAULT_TIMEOUT_MS),
+	toolExposure: z.nativeEnum(EvaluationToolExposure).default(DEFAULT_TOOL_EXPOSURE),
 });
 
 const ModelConfigurationSchema = z.object({
@@ -111,6 +115,7 @@ export function parseEvaluationConfig(
 		trialCount: parsedFields.data.trialCount,
 		codexBin: parsedFields.data.codexBin,
 		timeoutMs: parsedFields.data.timeoutMs,
+		toolExposure: parsedFields.data.toolExposure,
 	});
 }
 
@@ -126,6 +131,8 @@ function configSettingFromPath(path: string | number | undefined): EvaluationCon
 			return EvaluationConfigSetting.CodexBin;
 		case "timeoutMs":
 			return EvaluationConfigSetting.TimeoutMs;
+		case "toolExposure":
+			return EvaluationConfigSetting.ToolExposure;
 	}
 
 	throw new Error("Evaluation configuration schema produced an unrecognized issue path.");

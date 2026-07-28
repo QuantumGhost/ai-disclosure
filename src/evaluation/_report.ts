@@ -1,5 +1,6 @@
 import { type ModelContextSelectionCase, SelectionExpectation } from "./_corpus.ts";
 import type { SelectionObservation } from "./_events.ts";
+import type { EvaluationToolExposure } from "./_exposure.ts";
 import { type EvaluationConfigSetting, type EvaluationFailure, EvaluationFailureReason } from "./_failure.ts";
 import type { JsonObject } from "./_json.ts";
 
@@ -17,6 +18,7 @@ export enum TrialState {
 
 export enum EvaluationReportVersion {
 	V1 = "1",
+	V2 = "2",
 }
 
 export enum EvaluationRunStatus {
@@ -99,6 +101,7 @@ export type EvaluationReportInput = {
 	modelMatrix: readonly ModelConfiguration[];
 	trialCount: number;
 	timeoutMs: number;
+	toolExposure: EvaluationToolExposure;
 	trials: readonly EvaluationTrialResult[];
 };
 
@@ -149,7 +152,7 @@ type OperationalFailureReportTrial = EvaluationReportTrialBase & {
 };
 
 export type EvaluationReport = {
-	reportVersion: EvaluationReportVersion.V1;
+	reportVersion: EvaluationReportVersion.V2;
 	generatedAt: string;
 	corpusRevision: string;
 	targetOrigin: string;
@@ -158,6 +161,7 @@ export type EvaluationReport = {
 		modelMatrix: readonly ModelConfiguration[];
 		trialCount: number;
 		timeoutMs: number;
+		toolExposure: EvaluationToolExposure;
 	};
 	trials: Array<CompletedReportTrial | OperationalFailureReportTrial>;
 	metrics: ReturnType<typeof aggregateSelectionMetrics>;
@@ -245,7 +249,7 @@ export function buildEvaluationReport(input: EvaluationReportInput): EvaluationR
 	);
 
 	return {
-		reportVersion: EvaluationReportVersion.V1,
+		reportVersion: EvaluationReportVersion.V2,
 		generatedAt: input.generatedAt,
 		corpusRevision: input.corpusRevision,
 		targetOrigin: input.targetOrigin,
@@ -254,6 +258,7 @@ export function buildEvaluationReport(input: EvaluationReportInput): EvaluationR
 			modelMatrix: input.modelMatrix,
 			trialCount: input.trialCount,
 			timeoutMs: input.timeoutMs,
+			toolExposure: input.toolExposure,
 		},
 		trials,
 		metrics,

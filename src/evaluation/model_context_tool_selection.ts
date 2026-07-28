@@ -24,6 +24,7 @@ async function runEvaluationCommand(): Promise<void> {
 		trialCount: Deno.env.get(EvaluationConfigSetting.TrialCount),
 		codexBin: Deno.env.get(EvaluationConfigSetting.CodexBin),
 		timeoutMs: Deno.env.get(EvaluationConfigSetting.TimeoutMs),
+		toolExposure: Deno.env.get(EvaluationConfigSetting.ToolExposure),
 	});
 	if (configResult.isErr()) {
 		console.error(JSON.stringify(projectEvaluationFailure(configResult.error)));

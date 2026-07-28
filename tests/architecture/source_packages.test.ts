@@ -11,6 +11,7 @@ const EXPECTED_PRODUCTION_MODULES = [
 	"src/evaluation/_config.ts",
 	"src/evaluation/_corpus.ts",
 	"src/evaluation/_events.ts",
+	"src/evaluation/_exposure.ts",
 	"src/evaluation/_failure.ts",
 	"src/evaluation/_json.ts",
 	"src/evaluation/_preflight.ts",

@@ -74,6 +74,7 @@ async function runEvaluation(
 					model: modelConfiguration.model,
 					reasoningEffort: modelConfiguration.reasoningEffort,
 					prompt: testCase.prompt,
+					toolExposure: config.toolExposure,
 					codexBin: config.codexBin,
 					timeoutMs: config.timeoutMs,
 				});
@@ -105,6 +106,7 @@ async function runEvaluation(
 		modelMatrix: config.modelMatrix,
 		trialCount: config.trialCount,
 		timeoutMs: config.timeoutMs,
+		toolExposure: config.toolExposure,
 		trials,
 	}));
 }

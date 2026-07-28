@@ -1,12 +1,18 @@
 import { CURRENT_CODING_AGENT_MODEL_TOOL_NAME } from "../mcp/protocol.ts";
 import { createErrorContext, type Result, type ResultAsync } from "../result/result.ts";
 import { type EvaluationAuthentication, EvaluationAuthenticationMode } from "./_config.ts";
+import { EvaluationToolExposure } from "./_exposure.ts";
 import { EVALUATION_MCP_SERVER_NAME, parseCodexEventStream, type SelectionObservation } from "./_events.ts";
 import { type EvaluationFailure, EvaluationFailureReason } from "./_failure.ts";
 import { err, ResultAsync as NeverthrowResultAsync } from "neverthrow";
 import { z } from "zod";
 
 export const CODEX_EVALUATION_AUTH_TOKEN_ENVIRONMENT_VARIABLE = "MODEL_CONTEXT_EVALUATION_AUTH_TOKEN";
+
+const EVALUATION_MCP_DIRECT_NAMESPACES = [
+	`mcp__${EVALUATION_MCP_SERVER_NAME}`,
+	EVALUATION_MCP_SERVER_NAME,
+] as const;
 
 export const CODEX_INHERITED_ENVIRONMENT_VARIABLES = [
 	"PATH",
@@ -32,6 +38,7 @@ type CodexTrialArgsOptions = {
 	model: string;
 	reasoningEffort: string;
 	prompt: string;
+	toolExposure: EvaluationToolExposure;
 };
 
 type CodexTrialOptions = CodexTrialArgsOptions & {
@@ -62,6 +69,12 @@ export function buildCodexTrialArgs(options: CodexTrialArgsOptions): string[] {
 		"-c",
 		`mcp_servers.${EVALUATION_MCP_SERVER_NAME}.url=${JSON.stringify(options.targetUrl.href)}`,
 	];
+	if (options.toolExposure === EvaluationToolExposure.Direct) {
+		args.push(
+			"-c",
+			`code_mode.direct_only_tool_namespaces=${JSON.stringify(EVALUATION_MCP_DIRECT_NAMESPACES)}`,
+		);
+	}
 	if (options.authentication.mode === EvaluationAuthenticationMode.Bearer) {
 		args.push(
 			"-c",

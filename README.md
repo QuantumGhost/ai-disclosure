@@ -355,19 +355,21 @@ export MODEL_CONTEXT_EVAL_MATRIX='[
 ]'
 export MODEL_CONTEXT_EVAL_TRIALS="1"
 export MODEL_CONTEXT_EVAL_TIMEOUT_MS="120000"
+export MODEL_CONTEXT_EVAL_TOOL_EXPOSURE="deferred"
 deno task eval:model-context-tool-selection > temp/model-context-selection-report.json
 ```
 
 The configuration boundary accepts these values:
 
-| Name                            | Required/default | Validation and behavior                                                     |
-| ------------------------------- | ---------------- | --------------------------------------------------------------------------- |
-| `MODEL_CONTEXT_EVAL_URL`        | Required         | HTTP(S) Streamable HTTP MCP endpoint; discovery runs before model inference |
-| `MODEL_CONTEXT_EVAL_AUTH_TOKEN` | Optional         | Bearer credential passed only through the isolated target MCP configuration |
-| `MODEL_CONTEXT_EVAL_MATRIX`     | Required         | JSON array of 1–8 unique non-empty `model` and `reasoningEffort` pairs      |
-| `MODEL_CONTEXT_EVAL_TRIALS`     | `1`              | Integer from 1 through 10                                                   |
-| `MODEL_CONTEXT_EVAL_CODEX_BIN`  | `codex`          | Codex executable without surrounding whitespace                             |
-| `MODEL_CONTEXT_EVAL_TIMEOUT_MS` | `120000`         | Per-trial timeout in milliseconds, from 1,000 through 600,000               |
+| Name                               | Required/default | Validation and behavior                                                       |
+| ---------------------------------- | ---------------- | ----------------------------------------------------------------------------- |
+| `MODEL_CONTEXT_EVAL_URL`           | Required         | HTTP(S) Streamable HTTP MCP endpoint; discovery runs before model inference   |
+| `MODEL_CONTEXT_EVAL_AUTH_TOKEN`    | Optional         | Bearer credential passed only through the isolated target MCP configuration   |
+| `MODEL_CONTEXT_EVAL_MATRIX`        | Required         | JSON array of 1–8 unique non-empty `model` and `reasoningEffort` pairs        |
+| `MODEL_CONTEXT_EVAL_TRIALS`        | `1`              | Integer from 1 through 10                                                     |
+| `MODEL_CONTEXT_EVAL_CODEX_BIN`     | `codex`          | Codex executable without surrounding whitespace                               |
+| `MODEL_CONTEXT_EVAL_TIMEOUT_MS`    | `120000`         | Per-trial timeout in milliseconds, from 1,000 through 600,000                 |
+| `MODEL_CONTEXT_EVAL_TOOL_EXPOSURE` | `deferred`       | `deferred` for normal tool search or `direct` for direct description exposure |
 
 The committed task grants process permission only to `codex`. A custom `MODEL_CONTEXT_EVAL_CODEX_BIN` requires a
 manual `deno run` invocation whose `--allow-run` value names that executable. Every trial uses a fresh ephemeral
@@ -376,17 +378,30 @@ process-environment allowlist, and exposes only the evaluation MCP server. The o
 environment, prompts, and stderr are excluded from reports and expected-failure diagnostics.
 
 The versioned JSON report contains the corpus revision, target origin, discovered tool title, description, input
-schema and annotations, configured model matrix, trial count and timeout, per-trial case/model/reasoning identity,
-target call and valid-result counts, strict classifications, sanitized operational failures, aggregate and
-per-model confusion matrices, recall, precision, false-positive rate, and call-count distributions. Operational
-failures are excluded from selection denominators but make the run unsuccessful. A positive case passes strictly
-only with exactly one completed valid target call; a negative case passes only with zero target calls.
+schema and annotations, configured model matrix, trial count, timeout and tool exposure, per-trial
+case/model/reasoning identity, target call and valid-result counts, strict classifications, sanitized operational
+failures, aggregate and per-model confusion matrices, recall, precision, false-positive rate, and call-count
+distributions. Operational failures are excluded from selection denominators but make the run unsuccessful. A
+positive case passes strictly only with exactly one completed valid target call; a negative case passes only with
+zero target calls.
 
 Evaluation cost scales as `corpus cases × model configurations × trials`. Discovery is performed before inference
 to catch missing tools and stale metadata without model cost. Compare baseline and candidate reports only when the
 corpus revision, complete model matrix, reasoning efforts, and trial count are identical. Keep reports under the
 ignored `temp/` directory or another non-source evidence store; they can contain model identifiers and endpoint
 origins even though credentials are excluded.
+
+Codex 0.145 normally defers MCP tools behind its internal tool-search transition for the evaluated models. The
+stable `codex exec --json` stream does not expose that internal transition, so a discovery preflight proves that
+Codex fetched a descriptor but not that its description appeared in the first model request. Set
+`MODEL_CONTEXT_EVAL_TOOL_EXPOSURE=direct` to configure only the isolated evaluation namespace as directly
+model-visible and measure description selection after removing that discovery gate. Direct exposure is a causal
+control, not Codex's default product behavior.
+
+Never redirect a follow-up run onto an existing evidence file. Create a new, previously absent directory and write
+its baseline and candidate reports there. Existing `temp/model-context-selection-baseline.json`,
+`temp/model-context-selection-candidate.json`, and `temp/model-context-selection-candidate-mandatory.json` files
+are historical evidence and must remain unchanged.
 
 ### Current model-selection limitation
 
