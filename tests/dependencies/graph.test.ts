@@ -12,6 +12,8 @@ interface DirectImportIdentity {
 	readonly subpath: string;
 }
 
+type PackageKey = `${PackageRegistry}:${string}`;
+
 const EXPECTED_DIRECT_IMPORTS: ReadonlyMap<string, DirectImportIdentity> = new Map([
 	["@modelcontextprotocol/client", npmPackage("@modelcontextprotocol/client")],
 	["@modelcontextprotocol/client/stdio", npmPackage("@modelcontextprotocol/client", "/stdio")],
@@ -25,9 +27,9 @@ const EXPECTED_DIRECT_IMPORTS: ReadonlyMap<string, DirectImportIdentity> = new M
 	["zod", npmPackage("zod")],
 ]);
 
-const DOCUMENTED_PRERELEASE_PACKAGES: ReadonlyMap<string, string> = new Map([
-	["unenv", "Wrangler runtime emulation dependency"],
-	["youch", "Wrangler Miniflare error-rendering dependency"],
+const DOCUMENTED_PRERELEASE_PACKAGES: ReadonlyMap<PackageKey, string> = new Map([
+	[packageKey(PackageRegistry.Npm, "unenv"), "Wrangler runtime emulation dependency"],
+	[packageKey(PackageRegistry.Npm, "youch"), "Wrangler Miniflare error-rendering dependency"],
 ]);
 
 const SOURCE_AND_TEST_ROOTS = ["src", "tests"] as const;
@@ -39,12 +41,12 @@ const ResolvedVersionSchema = z.string()
 		/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/,
 	)
 	.transform((version) => {
-		const prereleaseStart = version.indexOf("-");
 		const buildStart = version.indexOf("+");
-		const prereleaseEnd = buildStart === -1 ? version.length : buildStart;
+		const coreAndPrerelease = buildStart === -1 ? version : version.slice(0, buildStart);
+		const prereleaseStart = coreAndPrerelease.indexOf("-");
 		return {
 			major: Number(version.slice(0, version.indexOf("."))),
-			prerelease: prereleaseStart === -1 ? null : version.slice(prereleaseStart + 1, prereleaseEnd),
+			prerelease: prereleaseStart === -1 ? null : coreAndPrerelease.slice(prereleaseStart + 1),
 			version,
 		};
 	});
@@ -68,6 +70,17 @@ const DenoInfoSchema = z.object({
 		}).passthrough(),
 	),
 }).passthrough();
+const DenoLockSchema = z.object({
+	version: z.literal("5"),
+	jsr: z.record(
+		z.string(),
+		z.object({
+			integrity: z.string(),
+			dependencies: z.array(z.string()).optional(),
+		}).passthrough(),
+	),
+}).passthrough();
+const ResolvedJsrPackageCapturesSchema = z.tuple([z.string().min(1), ResolvedVersionSchema]);
 
 Deno.test("direct dependency intent is centralized in deno.jsonc", async () => {
 	const config = DenoConfigSchema.parse(JSON.parse(await Deno.readTextFile("deno.jsonc")));
@@ -111,29 +124,49 @@ Deno.test("supported graphs preserve dependency major and prerelease invariants"
 	const config = DenoConfigSchema.parse(JSON.parse(await Deno.readTextFile("deno.jsonc")));
 	const wranglerDeclaration = parseWranglerTask(config.tasks.wrangler);
 	const entrypoints = [...await collectSupportedTypeScriptEntrypoints(), wranglerDeclaration.specifier];
-	const packageVersions = await collectResolvedNpmVersions(entrypoints);
+	const packageVersions = await collectResolvedPackageVersions(entrypoints);
 
-	assertPackageMajor(packageVersions, "@modelcontextprotocol/server", 2);
-	assertPackageMajor(packageVersions, "@modelcontextprotocol/client", 2);
-	assertEquals(packageVersions.has("@modelcontextprotocol/sdk"), false);
-	assertPackageMajor(packageVersions, "zod", 4);
+	assertPackageMajor(packageVersions, packageKey(PackageRegistry.Npm, "@modelcontextprotocol/server"), 2);
+	assertPackageMajor(packageVersions, packageKey(PackageRegistry.Npm, "@modelcontextprotocol/client"), 2);
+	assertEquals(packageVersions.has(packageKey(PackageRegistry.Npm, "@modelcontextprotocol/sdk")), false);
+	assertPackageMajor(packageVersions, packageKey(PackageRegistry.Npm, "zod"), 4);
+	assertPackageMajor(packageVersions, packageKey(PackageRegistry.Jsr, "@std/assert"), 1);
 	assertNoDuplicateMajors(packageVersions);
 	assertNoUnexpectedPrereleases(packageVersions);
 });
 
+Deno.test("resolved version parsing recognizes prerelease before build metadata", () => {
+	assertEquals(ResolvedVersionSchema.parse("1.0.0-rc.1+build-foo").prerelease, "rc.1");
+});
+
+Deno.test("resolved version parsing ignores hyphens in build metadata", () => {
+	assertEquals(ResolvedVersionSchema.parse("1.0.0+build-foo").prerelease, null);
+});
+
 Deno.test("resolved graph policy rejects an undocumented prerelease", () => {
+	const packageIdentity = packageKey(PackageRegistry.Npm, "example");
 	assertThrows(
-		() => assertNoUnexpectedPrereleases(new Map([["example", new Set(["1.0.0-rc.1"])]])),
+		() => assertNoUnexpectedPrereleases(new Map([[packageIdentity, new Set(["1.0.0-rc.1"])]])),
 		Error,
-		"example@1.0.0-rc.1",
+		`${packageIdentity}@1.0.0-rc.1`,
 	);
 });
 
 Deno.test("resolved graph policy rejects duplicate package majors", () => {
+	const packageIdentity = packageKey(PackageRegistry.Npm, "example");
 	assertThrows(
-		() => assertNoDuplicateMajors(new Map([["example", new Set(["1.0.0", "2.0.0"])]])),
+		() => assertNoDuplicateMajors(new Map([[packageIdentity, new Set(["1.0.0", "2.0.0"])]])),
 		Error,
-		"example",
+		packageIdentity,
+	);
+});
+
+Deno.test("resolved graph policy distinguishes package registries", () => {
+	assertNoDuplicateMajors(
+		new Map([
+			[packageKey(PackageRegistry.Npm, "example"), new Set(["1.0.0"])],
+			[packageKey(PackageRegistry.Jsr, "example"), new Set(["2.0.0"])],
+		]),
 	);
 });
 
@@ -143,6 +176,10 @@ function npmPackage(packageName: string, subpath = ""): DirectImportIdentity {
 
 function jsrPackage(packageName: string, subpath = ""): DirectImportIdentity {
 	return { packageName, registry: PackageRegistry.Jsr, subpath };
+}
+
+function packageKey(registry: PackageRegistry, packageName: string): PackageKey {
+	return `${registry}:${packageName}`;
 }
 
 function packageIdentity(declaration: ReturnType<typeof parseCompatiblePackageSpecifier>): DirectImportIdentity {
@@ -209,8 +246,10 @@ async function collectTypeScriptFiles(directory: string): Promise<string[]> {
 	return paths;
 }
 
-async function collectResolvedNpmVersions(entrypoints: readonly string[]): Promise<Map<string, Set<string>>> {
-	const packageVersions = new Map<string, Set<string>>();
+async function collectResolvedPackageVersions(
+	entrypoints: readonly string[],
+): Promise<Map<PackageKey, Set<string>>> {
+	const packageVersions = await collectResolvedJsrVersions();
 	for (const entrypoint of entrypoints) {
 		const output = await new Deno.Command(Deno.execPath(), {
 			args: ["info", "--json", "--frozen", "--no-remote", entrypoint],
@@ -221,54 +260,77 @@ async function collectResolvedNpmVersions(entrypoints: readonly string[]): Promi
 
 		const info = DenoInfoSchema.parse(JSON.parse(new TextDecoder().decode(output.stdout)));
 		for (const packageValue of Object.values(info.npmPackages)) {
-			const versions = packageVersions.get(packageValue.name) ?? new Set<string>();
-			versions.add(packageValue.version.version);
-			packageVersions.set(packageValue.name, versions);
+			addResolvedVersion(
+				packageVersions,
+				packageKey(PackageRegistry.Npm, packageValue.name),
+				packageValue.version.version,
+			);
 		}
 	}
 	return packageVersions;
 }
 
-function assertPackageMajor(
-	packageVersions: ReadonlyMap<string, ReadonlySet<string>>,
-	packageName: string,
-	expectedMajor: number,
-): void {
-	const versions = packageVersions.get(packageName) ?? new Set<string>();
-	const majors = new Set([...versions].map((version) => ResolvedVersionSchema.parse(version).major));
-	assertEquals(majors, new Set([expectedMajor]), packageName);
+async function collectResolvedJsrVersions(): Promise<Map<PackageKey, Set<string>>> {
+	const lock = DenoLockSchema.parse(JSON.parse(await Deno.readTextFile("deno.lock")));
+	const packageVersions = new Map<PackageKey, Set<string>>();
+	for (const resolvedPackage of Object.keys(lock.jsr)) {
+		const match = /^((?:@[^/@]+\/)?[^/@]+)@(.+)$/.exec(resolvedPackage);
+		const [packageName, version] = ResolvedJsrPackageCapturesSchema.parse(match?.slice(1, 3));
+		addResolvedVersion(packageVersions, packageKey(PackageRegistry.Jsr, packageName), version.version);
+	}
+	return packageVersions;
 }
 
-function assertNoDuplicateMajors(packageVersions: ReadonlyMap<string, ReadonlySet<string>>): void {
-	for (const [packageName, versions] of packageVersions) {
+function addResolvedVersion(
+	packageVersions: Map<PackageKey, Set<string>>,
+	packageIdentity: PackageKey,
+	version: string,
+): void {
+	const versions = packageVersions.get(packageIdentity) ?? new Set<string>();
+	versions.add(version);
+	packageVersions.set(packageIdentity, versions);
+}
+
+function assertPackageMajor(
+	packageVersions: ReadonlyMap<PackageKey, ReadonlySet<string>>,
+	packageIdentity: PackageKey,
+	expectedMajor: number,
+): void {
+	const versions = packageVersions.get(packageIdentity) ?? new Set<string>();
+	const majors = new Set([...versions].map((version) => ResolvedVersionSchema.parse(version).major));
+	assertEquals(majors, new Set([expectedMajor]), packageIdentity);
+}
+
+function assertNoDuplicateMajors(packageVersions: ReadonlyMap<PackageKey, ReadonlySet<string>>): void {
+	for (const [packageIdentity, versions] of packageVersions) {
 		const majors = new Set([...versions].map((version) => ResolvedVersionSchema.parse(version).major));
 		if (majors.size > 1) {
-			throw new Error(`Unexpected duplicate majors for ${packageName}: ${[...majors].sort().join(", ")}`);
+			throw new Error(`Unexpected duplicate majors for ${packageIdentity}: ${[...majors].sort().join(", ")}`);
 		}
 	}
 }
 
-function assertNoUnexpectedPrereleases(packageVersions: ReadonlyMap<string, ReadonlySet<string>>): void {
-	const prereleasePackageNames = new Set<string>();
-	for (const [packageName, versions] of packageVersions) {
+function assertNoUnexpectedPrereleases(packageVersions: ReadonlyMap<PackageKey, ReadonlySet<string>>): void {
+	const prereleasePackageIdentities = new Set<PackageKey>();
+	for (const [packageIdentity, versions] of packageVersions) {
 		for (const version of versions) {
 			const parsedVersion = ResolvedVersionSchema.parse(version);
 			if (parsedVersion.prerelease === null) {
 				continue;
 			}
 
-			if (!DOCUMENTED_PRERELEASE_PACKAGES.has(packageName)) {
-				throw new Error(`Unexpected prerelease package: ${packageName}@${parsedVersion.version}`);
+			if (!DOCUMENTED_PRERELEASE_PACKAGES.has(packageIdentity)) {
+				throw new Error(`Unexpected prerelease package: ${packageIdentity}@${parsedVersion.version}`);
 			}
-			prereleasePackageNames.add(packageName);
+			prereleasePackageIdentities.add(packageIdentity);
 		}
 	}
 
 	const documentedPackages = [...DOCUMENTED_PRERELEASE_PACKAGES]
-		.map(([packageName, justification]) => `${packageName} (${justification})`)
+		.map(([packageIdentity, justification]) => `${packageIdentity} (${justification})`)
 		.join(", ");
 	assertEquals(
-		prereleasePackageNames,
+		prereleasePackageIdentities,
 		new Set(DOCUMENTED_PRERELEASE_PACKAGES.keys()),
 		`Documented prerelease packages: ${documentedPackages}`,
 	);
