@@ -12,12 +12,12 @@ or a persistent server process, and it SHALL accept exactly one JSON-RPC request
   prior initialization
 - **THEN** the system returns the server discovery result without creating a protocol session
 
-#### Scenario: Modern client invokes a tool
+#### Scenario: Client invokes a tool
 
 - **WHEN** a modern client sends a valid self-contained `tools/call` request with request-local `_meta`
 - **THEN** the system executes the tool using that request metadata without requiring initialization
 
-#### Scenario: Legacy client initializes a stateless connection
+#### Scenario: Client initializes a stateless connection
 
 - **WHEN** a legacy client sends a valid MCP initialize request to the hosted endpoint
 - **THEN** the system returns a valid initialize result without an `MCP-Session-Id` response header
@@ -60,13 +60,13 @@ NOT depend on mutable in-memory state created by an earlier HTTP request.
 - **THEN** each request is processed successfully using only its headers, body, request metadata, and static server
   configuration
 
-#### Scenario: Legacy lifecycle messages reach different instances
+#### Scenario: Lifecycle messages reach different instances
 
 - **WHEN** legacy initialize, initialized, tools/list, and tools/call messages are handled by different serverless
   instances
 - **THEN** each message is processed using stateless legacy compatibility without stored session state
 
-#### Scenario: Concurrent callers provide different metadata
+#### Scenario: Concurrent callers invoke the tool
 
 - **WHEN** multiple callers invoke the model-context tool concurrently with different request metadata
 - **THEN** each response and availability measurement contains only context derived from its own request
