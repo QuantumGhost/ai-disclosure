@@ -2,14 +2,14 @@
 
 ### Requirement: Direct dependency intent is centralized and auditable
 
-The repository MUST declare each direct runtime, test, deployment, and tooling dependency through one named mapping
-in `deno.jsonc`. Source modules, tests, and subprocess commands MUST consume those mappings without repeating a
-versioned package specifier, and the repository MUST provide an explicit command that reports newer stable releases
-without mutating declarations or the lockfile.
+The repository MUST declare each direct runtime, test, deployment, and tooling dependency through one named import
+mapping or task in `deno.jsonc`. Source modules, tests, and subprocess commands MUST consume those declarations
+without repeating a versioned package specifier, and the repository MUST provide an explicit command that reports
+newer stable releases without mutating declarations or the lockfile.
 
 #### Scenario: Direct dependency inventory is inspected
 
-- **WHEN** the import mappings and executable tooling references are enumerated
+- **WHEN** the import mappings, named tasks, and executable tooling references are enumerated
 - **THEN** every directly selected package and its compatible version range are represented once in `deno.jsonc`
 
 #### Scenario: Dependency freshness is audited

@@ -17,10 +17,8 @@ export function parseCloudflareDeployTarget(
 
 export function buildCloudflareDeployArguments(target: CloudflareDeployTarget): string[] {
 	return [
-		"run",
-		"--node-modules-dir=auto",
-		"-A",
-		"npm:wrangler@^4.33.2",
+		"task",
+		"wrangler",
 		"deploy",
 		"--name",
 		target.workerName,

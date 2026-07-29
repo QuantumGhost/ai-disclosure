@@ -26,10 +26,8 @@ Deno.test("buildCloudflareDeployArguments selects the configured Worker", () => 
 	assertEquals(
 		buildCloudflareDeployArguments({ workerName: "example-worker" }),
 		[
-			"run",
-			"--node-modules-dir=auto",
-			"-A",
-			"npm:wrangler@^4.33.2",
+			"task",
+			"wrangler",
 			"deploy",
 			"--name",
 			"example-worker",

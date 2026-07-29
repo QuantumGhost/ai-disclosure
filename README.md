@@ -492,6 +492,18 @@ deno task coverage:integration
 Raw coverage profiles are stored in `coverage/unit/` and `coverage/integration/`. Unit line, branch, and function
 coverage must each remain at least 90%; integration coverage must remain at least 80%.
 
+Direct dependency version intent is centralized in the `deno.jsonc` import map and named tasks, including the
+Wrangler executable task. Compatible ranges express reviewed direct-dependency policy, while `deno.lock` records
+the exact reproducible resolution. To check registries for newer stable releases without changing either file, run:
+
+```bash
+deno task deps:outdated
+```
+
+The freshness audit requires network access and is intentionally separate from deterministic formatting, checking,
+testing, and coverage tasks. It combines Deno's import-map audit with a focused Wrangler task audit and reports
+only; dependency updates and lockfile regeneration remain explicit reviewed changes.
+
 ## Entrypoint migration
 
 The repository exposes exactly two root-level TypeScript program files:

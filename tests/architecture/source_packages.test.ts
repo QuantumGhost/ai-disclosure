@@ -45,6 +45,8 @@ const EXPECTED_PRODUCTION_MODULES = [
 	"src/smoke/codex.ts",
 	"src/smoke/hosted.ts",
 	"src/smoke/plugin.ts",
+	"src/tooling/dependencies/_audit.ts",
+	"src/tooling/dependencies/outdated.ts",
 	"src/tooling/lint/plugin.ts",
 ] as const;
 
@@ -63,6 +65,7 @@ const PUBLIC_ENTRY_MODULES = new Set([
 	"src/smoke/codex.ts",
 	"src/smoke/hosted.ts",
 	"src/smoke/plugin.ts",
+	"src/tooling/dependencies/outdated.ts",
 	"src/tooling/lint/plugin.ts",
 ]);
 
@@ -75,6 +78,7 @@ const ALLOWED_PACKAGE_DEPENDENCIES = new Map<string, ReadonlySet<string>>([
 	["deploy", new Set(["hosted", "mcp", "model_context", "process", "result"])],
 	["evaluation", new Set(["mcp", "model_context", "result"])],
 	["smoke", new Set(["hosted", "mcp", "model_context", "process", "result"])],
+	["tooling/dependencies", new Set()],
 	["tooling/lint", new Set(["result"])],
 ]);
 

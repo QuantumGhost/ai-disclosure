@@ -26,17 +26,18 @@ root/tooling entrypoint. Production modules whose filenames begin with `_` are p
 unit tests and a source-mirrored integration test may import the private modules of the single package they test;
 cross-cutting tests use public package modules or the root runtime entrypoints.
 
-| Package              | Public entry modules                       | Responsibility                                                                                       |
-| -------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `src/result/`        | `result.ts`                                | Portable constrained result aliases and diagnostic error-context construction                        |
-| `src/model_context/` | `model_context.ts`                         | Portable model-context states, schemas, normalization, and resolver contracts                        |
-| `src/mcp/`           | `server.ts`                                | Portable MCP tool/resource composition and request-metadata projection                               |
-| `src/hosted/`        | `config.ts`, `deno.ts`, `cloudflare.ts`    | Hosted configuration failures, HTTP policy, and separate Deno and Cloudflare delivery graphs         |
-| `src/process/`       | `main.ts`                                  | Deno process-mode selection, local context fallback, stdio, listener, signal, and lifecycle adapters |
-| `src/deploy/`        | `deno_command.ts`, `cloudflare_command.ts` | Deployment command entrypoints and private argument builders                                         |
-| `src/evaluation/`    | `model_context_tool_selection.ts`          | Deno-only autonomous model-context tool-selection evaluation and report generation                   |
-| `src/smoke/`         | `hosted.ts`, `codex.ts`, `plugin.ts`       | Hosted, Codex, and Plugin smoke command entrypoints and private smoke support                        |
-| `src/tooling/lint/`  | `plugin.ts`                                | Repository-local lint rules and fixtures                                                             |
+| Package                     | Public entry modules                       | Responsibility                                                                                       |
+| --------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `src/result/`               | `result.ts`                                | Portable constrained result aliases and diagnostic error-context construction                        |
+| `src/model_context/`        | `model_context.ts`                         | Portable model-context states, schemas, normalization, and resolver contracts                        |
+| `src/mcp/`                  | `server.ts`                                | Portable MCP tool/resource composition and request-metadata projection                               |
+| `src/hosted/`               | `config.ts`, `deno.ts`, `cloudflare.ts`    | Hosted configuration failures, HTTP policy, and separate Deno and Cloudflare delivery graphs         |
+| `src/process/`              | `main.ts`                                  | Deno process-mode selection, local context fallback, stdio, listener, signal, and lifecycle adapters |
+| `src/deploy/`               | `deno_command.ts`, `cloudflare_command.ts` | Deployment command entrypoints and private argument builders                                         |
+| `src/evaluation/`           | `model_context_tool_selection.ts`          | Deno-only autonomous model-context tool-selection evaluation and report generation                   |
+| `src/smoke/`                | `hosted.ts`, `codex.ts`, `plugin.ts`       | Hosted, Codex, and Plugin smoke command entrypoints and private smoke support                        |
+| `src/tooling/dependencies/` | `outdated.ts`                              | Opt-in registry freshness reporting for executable dependencies outside Deno import mappings         |
+| `src/tooling/lint/`         | `plugin.ts`                                | Repository-local lint rules and fixtures                                                             |
 
 Runtime dependencies flow from portable policy toward concrete adapters:
 

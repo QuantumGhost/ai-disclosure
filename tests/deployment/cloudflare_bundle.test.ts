@@ -1,4 +1,4 @@
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import { z } from "zod";
 
 const FORBIDDEN_PROCESS_DEPENDENCIES = [
@@ -26,10 +26,8 @@ Deno.test("Cloudflare bundle excludes process-only dependencies without nodejs_c
 		bundleEnvironment.WRANGLER_SEND_METRICS = "false";
 		const output = await new Deno.Command("deno", {
 			args: [
-				"run",
-				"--node-modules-dir=auto",
-				"-A",
-				"npm:wrangler@^4.33.2",
+				"task",
+				"wrangler",
 				"deploy",
 				"--name",
 				"example-worker",
@@ -52,6 +50,7 @@ Deno.test("Cloudflare bundle excludes process-only dependencies without nodejs_c
 				bundle += await Deno.readTextFile(`${bundleDirectory}/${entry.name}`);
 			}
 		}
+		assert(bundle.length > 0, "Wrangler did not emit a JavaScript bundle.");
 		for (const dependency of FORBIDDEN_PROCESS_DEPENDENCIES) {
 			assertEquals(bundle.includes(dependency), false, `Bundle contains ${dependency}.`);
 		}
