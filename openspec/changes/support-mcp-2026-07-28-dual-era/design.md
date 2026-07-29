@@ -12,8 +12,9 @@ clients may begin using `2026-07-28`. The same deployed endpoint and local stdio
 both eras without changing the model-context domain contract, authentication modes, or deployment topology.
 
 The hosted path targets Deno Deploy, Cloudflare Workers, and self-hosted Deno through Web Standard interfaces. It
-must remain stateless, return direct JSON responses, bound request memory and execution time, isolate request
-metadata and telemetry, and keep the serverless dependency graph free of process-only modules.
+must remain stateless, return direct JSON responses for modern requests, provide the SDK-native stateless legacy
+response consumed by Codex, bound request memory and execution time, isolate request metadata and telemetry, and
+keep the serverless dependency graph free of process-only modules.
 
 ## Goals / Non-Goals
 
@@ -22,8 +23,9 @@ metadata and telemetry, and keep the serverless dependency graph free of process
 - Adopt the official MCP TypeScript SDK v2 server and client packages and their modern protocol implementation.
 - Serve MCP `2026-07-28` and initialization-based 2025 clients from the same application factory over hosted HTTP
   and stdio.
-- Preserve stateless direct-JSON HTTP behavior, request isolation, authentication, Origin validation, size and
-  timeout bounds, cancellation, and sanitized availability telemetry.
+- Preserve stateless HTTP behavior, modern direct-JSON responses, Codex-compatible legacy responses, request
+  isolation, authentication, Origin validation, size and timeout bounds, cancellation, and sanitized availability
+  telemetry.
 - Publish concrete input and output schemas for `get_current_coding_agent_model` and preserve its normalized
   response across protocol eras.
 - Add era-specific protocol, smoke, conformance, runtime-bundle, and regression coverage.
@@ -44,8 +46,9 @@ metadata and telemetry, and keep the serverless dependency graph free of process
 ### Use the split official MCP v2 packages
 
 Replace `@modelcontextprotocol/sdk` v1 with `@modelcontextprotocol/server` and
-`@modelcontextprotocol/client` at the v2 release line. Retain the current Zod 3.25 dependency because SDK v2
-accepts Standard Schema validators, so the repository can keep its existing boundary and domain schemas.
+`@modelcontextprotocol/client` at the v2 release line. Migrate repository-owned schemas to Zod 4 because the v2
+server requires Standard Schema JSON support that Zod 3 does not provide. Register those schemas directly with the
+SDK and do not add a schema adapter.
 
 This uses the maintained implementation of era negotiation, routing-header validation, discovery, result
 envelopes, and compatibility behavior instead of reproducing protocol rules locally. A repository-local protocol
@@ -70,8 +73,11 @@ SDK owns modern-versus-legacy detection, `server/discover`, standard routing-hea
 errors, result discriminators, cache fields, and server identity metadata. The legacy stateless mode continues to
 accept initialization-based clients without issuing or requiring an `MCP-Session-Id`.
 
-JSON response mode is retained because the application does not emit progress, logging, subscriptions, or other
-multi-round-trip output. A stateful compatibility session was rejected because it would require sticky routing or
+JSON response mode applies to modern requests because the application does not emit progress, logging,
+subscriptions, or other multi-round-trip output. The SDK's built-in stateless legacy fallback may return SSE; its
+compatibility contract is successful consumption by Codex, not a direct-JSON response shape. A repository-owned
+legacy transport branch solely to force JSON was rejected because it would duplicate SDK era selection and expand
+the protocol boundary. A stateful compatibility session was rejected because it would require sticky routing or
 shared session storage. A second endpoint per era was rejected because it would complicate deployment and client
 configuration without providing an application-level benefit.
 
@@ -79,25 +85,31 @@ configuration without providing an application-level benefit.
 
 The hosted boundary continues to authenticate and validate Origin before MCP execution, then reads the body into a
 bounded byte buffer under the existing timeout and cancellation policy. It reconstructs a Web Standard `Request`
-with the buffered body and delegates semantic parsing and protocol error projection to the v2 handler. The outer
-layer may inspect the bounded bytes opportunistically for sanitized method-level telemetry, but telemetry parsing
-must never preempt or replace the SDK's era-specific response.
+with the buffered body and delegates semantic parsing and protocol error projection to the v2 handler. As one
+explicit endpoint-policy exception, the boundary identifies a top-level JSON array and returns JSON-RPC invalid
+request `-32600` before SDK dispatch, executing no batch element in either era. It does not validate individual
+JSON-RPC messages. The outer layer may inspect the bounded bytes opportunistically for sanitized method-level
+telemetry, but telemetry parsing must never preempt or replace the SDK's era-specific response.
 
 The current v1 `JSONRPCMessageSchema` pre-parser must be removed from the protocol path because it accepts batches
-and cannot represent modern requests. `Request.clone()` was rejected for size enforcement because stream teeing
-can buffer independently and weaken the effective memory bound. Unbounded pass-through was rejected because it
-would regress the existing hosted resource control.
+and cannot represent modern requests. The top-level-array check is intentionally narrower than a JSON-RPC parser:
+it enforces only the application-level no-batch policy and leaves every non-array value to the SDK. `Request.clone()`
+was rejected for size enforcement because stream teeing can buffer independently and weaken the effective memory
+bound. Unbounded pass-through was rejected because it would regress the existing hosted resource control.
 
 ### Preserve request-local telemetry and cancellation
 
 Availability measurement remains attached to the single hosted request and the application instance created for
-it. The handler factory or request context records only the existing sanitized outcome needed by telemetry; it
-does not retain raw `_meta`, request bodies, credentials, or model values. Concurrent requests have independent
-trackers, and abort signals flow to `ctx.mcpReq.signal`.
+it. The hosted adapter assigns an internal correlation token after authentication and bounded buffering; the
+handler factory uses it to locate a tracker that exists only until that response is fully materialized. The tracker
+records only the existing sanitized availability outcome and does not retain raw `_meta`, request bodies,
+credentials, or model values. Concurrent requests have independent trackers, and abort signals flow to
+`ctx.mcpReq.signal`.
 
-Global mutable tracking was rejected because overlapping requests could misattribute model availability. Parsing
-and retaining the entire request outside the SDK was rejected because it would duplicate the protocol boundary and
-expand the sensitive-data lifetime.
+An unkeyed global mutable tracker was rejected because overlapping requests could misattribute model availability.
+The keyed tracker map uses collision-resistant request-local tokens and deletes every entry on success, expected
+failure, cancellation, and exception. Parsing and retaining the entire request outside the SDK was rejected because
+it would duplicate the protocol boundary and expand the sensitive-data lifetime.
 
 ### Use `serveStdio` with legacy compatibility enabled
 
@@ -133,9 +145,11 @@ in-memory transport is used only where it accurately represents the legacy lifec
 modern HTTP conformance harness. Evaluation discovery uses `versionNegotiation: { mode: "auto" }`, while real
 Codex smoke paths continue to exercise legacy compatibility.
 
-Tests also assert direct JSON responses, batch rejection, error codes, required result fields, deterministic tool
-order, request isolation, cancellation, telemetry, Deno and Cloudflare bundle boundaries, and official
-conformance behavior.
+Tests also assert modern direct JSON responses, SDK-native stateless legacy responses consumable by Codex, batch
+rejection, error codes, required result fields, deterministic tool order, request isolation, cancellation,
+telemetry, and Deno and Cloudflare bundle boundaries. Repository fixtures cover MCP `2026-07-28`; applicable
+official conformance scenarios cover the initialization-based revisions because the current official runner does
+not yet publish `2026-07-28` server scenarios.
 
 ## Risks / Trade-offs
 
@@ -149,15 +163,18 @@ conformance behavior.
   the SDK remain the sole source of client-visible protocol errors.
 - [Legacy support delays removal of initialization semantics] -> Contain compatibility inside SDK configuration and
   tests so it can be removed later without changing the application factory.
+- [Legacy HTTP responses differ from modern direct JSON] -> Treat Codex client interoperability as the legacy
+  contract and keep response framing owned by the SDK's stateless compatibility mode.
 - [Dropping batch support can break callers that relied on the old parser] -> Document one-message-per-POST and
-  prove that batches are rejected without partial execution.
+  prove that the bounded-body policy returns `-32600` and rejects every batch without partial execution.
 - [The existing custom JWT mode is not full MCP OAuth compliance] -> Preserve current security behavior for this
   migration and track standards-based authorization as a separate, explicitly scoped change.
 
 ## Migration Plan
 
-1. Replace v1 imports and dependency mappings with the split v2 server and client packages while retaining Zod.
-2. Adapt the shared MCP factory to v2 context and concrete tool schemas without changing domain output.
+1. Replace v1 imports and dependency mappings with the split v2 server and client packages and migrate
+   repository-owned schemas to Zod 4 without a schema adapter.
+2. Adapt the shared MCP factory to v2 context and concrete Zod 4 tool schemas without changing domain output.
 3. Replace hosted transport construction with dual-era `createMcpHandler`, then refactor the outer body boundary and
    request-local telemetry around the SDK handler.
 4. Replace direct stdio transport construction with `serveStdio` while keeping legacy compatibility enabled and the

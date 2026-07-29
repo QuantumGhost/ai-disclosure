@@ -1,7 +1,11 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestMeta } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
+import { z } from "zod";
 
-import type { ModelContext, ModelContextResolver } from "../model_context/model_context.ts";
+import {
+	type ModelContext,
+	type ModelContextResolver,
+	ModelContextSchema,
+} from "../model_context/model_context.ts";
 import { parseCodexTurnMetadata } from "./_request_metadata.ts";
 import { buildModelContextToolResponse } from "./_tool_response.ts";
 import { CURRENT_CODING_AGENT_MODEL_TOOL_NAME, MODEL_CONTEXT_RESOURCE_URI } from "./protocol.ts";
@@ -23,11 +27,6 @@ const MODEL_CONTEXT_TOOL_ANNOTATIONS = {
 	openWorldHint: false,
 } as const;
 
-type ModelContextRequestExtra = {
-	_meta?: RequestMeta;
-	signal?: AbortSignal;
-};
-
 type ModelContextServerOptions = {
 	resolver: ModelContextResolver;
 	includeResource?: boolean;
@@ -47,11 +46,12 @@ export function createModelContextServer(
 		{
 			title: "Get current coding agent model",
 			description: MODEL_CONTEXT_TOOL_DESCRIPTION,
-			inputSchema: {},
+			inputSchema: z.object({}),
+			outputSchema: ModelContextSchema,
 			annotations: MODEL_CONTEXT_TOOL_ANNOTATIONS,
 		},
-		async (_arguments: Record<string, never>, extra: ModelContextRequestExtra) =>
-			buildModelContextToolResponse(await resolveModelContext(options.resolver, extra)),
+		async (_arguments, context) =>
+			buildModelContextToolResponse(await resolveModelContext(options.resolver, context)),
 	);
 
 	if (includeResource) {
@@ -63,8 +63,8 @@ export function createModelContextServer(
 				description: "Read-only view of the Codex model and reasoning level visible to the local MCP server.",
 				mimeType: "application/json",
 			},
-			async (uri: URL, extra: ModelContextRequestExtra) => {
-				const modelContext = await resolveModelContext(options.resolver, extra);
+			async (uri: URL, context: ServerContext) => {
+				const modelContext = await resolveModelContext(options.resolver, context);
 				return {
 					contents: [
 						{
@@ -83,8 +83,8 @@ export function createModelContextServer(
 
 function resolveModelContext(
 	resolver: ModelContextResolver,
-	extra: ModelContextRequestExtra,
+	context: ServerContext,
 ): Promise<ModelContext> {
-	const requestContext = parseCodexTurnMetadata(extra._meta) ?? undefined;
-	return resolver.resolve(requestContext, extra.signal);
+	const requestContext = parseCodexTurnMetadata(context.mcpReq._meta) ?? undefined;
+	return resolver.resolve(requestContext, context.mcpReq.signal);
 }

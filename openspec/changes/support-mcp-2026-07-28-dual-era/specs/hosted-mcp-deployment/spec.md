@@ -22,10 +22,16 @@ or a persistent server process, and it SHALL accept exactly one JSON-RPC request
 - **WHEN** a legacy client sends a valid MCP initialize request to the hosted endpoint
 - **THEN** the system returns a valid initialize result without an `MCP-Session-Id` response header
 
-#### Scenario: Client receives a direct JSON response
+#### Scenario: Modern client receives a direct JSON response
 
-- **WHEN** either protocol era sends a valid request that produces one result
+- **WHEN** a modern client sends a valid request that produces one result
 - **THEN** the system returns the result as a direct JSON HTTP response and terminates the response after that result
+
+#### Scenario: Codex consumes a legacy stateless response
+
+- **WHEN** Codex sends a supported initialization-based request to the hosted endpoint
+- **THEN** the SDK-native stateless legacy response is consumed successfully without server-side session state or
+  an `MCP-Session-Id`
 
 #### Scenario: Client requests a standalone SSE stream
 
@@ -40,7 +46,8 @@ or a persistent server process, and it SHALL accept exactly one JSON-RPC request
 #### Scenario: Client sends a JSON-RPC batch
 
 - **WHEN** a client sends an array of JSON-RPC requests or notifications in one POST
-- **THEN** the system rejects the batch without executing any element
+- **THEN** the bounded-body HTTP boundary returns JSON-RPC invalid-request code `-32600` without SDK dispatch or
+  execution of any element, regardless of protocol era
 
 ### Requirement: Hosted requests remain isolated
 

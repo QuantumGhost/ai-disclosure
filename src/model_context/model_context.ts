@@ -8,7 +8,6 @@ export enum ModelContextStatus {
 
 export const NO_MODEL_CONTEXT_SOURCE = "none";
 
-const ModelContextStatusSchema = z.nativeEnum(ModelContextStatus);
 const ModelContextValueSchema = z.string().trim().min(1);
 const ModelContextSourceSchema = z.string().trim().min(1);
 const ModelContextReasonSchema = z.string().trim().min(1);
@@ -44,10 +43,7 @@ const ModelContextVariantSchema = z.discriminatedUnion("status", [
 
 export type ModelContext = z.infer<typeof ModelContextVariantSchema>;
 
-export const ModelContextSchema = z.intersection(
-	z.object({ status: ModelContextStatusSchema }).passthrough(),
-	ModelContextVariantSchema,
-);
+export const ModelContextSchema = ModelContextVariantSchema;
 
 export type ModelContextResolver = {
 	resolve(requestContext?: ModelContext, signal?: AbortSignal): Promise<ModelContext>;

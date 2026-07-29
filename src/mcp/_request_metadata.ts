@@ -1,4 +1,4 @@
-import type { RequestMeta } from "@modelcontextprotocol/sdk/types.js";
+import type { RequestMeta } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import { type ModelContext, parseCodexContext } from "../model_context/model_context.ts";

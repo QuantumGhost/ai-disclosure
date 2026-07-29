@@ -183,8 +183,8 @@ Deno.test("Deno and Cloudflare adapters expose the same hosted MCP behavior", as
 	]);
 	assertEquals(denoResponse.status, 200);
 	assertEquals(cloudflareResponse.status, 200);
-	const denoBody = ToolResponseSchema.parse(await denoResponse.json());
-	const cloudflareBody = ToolResponseSchema.parse(await cloudflareResponse.json());
+	const denoBody = await parseMcpResponse(denoResponse, ToolResponseSchema);
+	const cloudflareBody = await parseMcpResponse(cloudflareResponse, ToolResponseSchema);
 	assertEquals(denoBody, cloudflareBody);
 	assertEquals(denoBody.result.structuredContent.model, null);
 });
@@ -258,6 +258,21 @@ function createEnvironmentReader(bindings: Record<string, string>): { get(name: 
 			return bindings[name];
 		},
 	};
+}
+
+async function parseMcpResponse<TSchema extends z.ZodType>(
+	response: Response,
+	responseSchema: TSchema,
+): Promise<z.output<TSchema>> {
+	const body = await response.text();
+	if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
+		const dataLine = body.split("\n").find((line) => line.startsWith("data: "));
+		if (dataLine === undefined) {
+			throw new Error("MCP SSE response did not contain a data event.");
+		}
+		return responseSchema.parse(JSON.parse(dataLine.slice("data: ".length)));
+	}
+	return responseSchema.parse(JSON.parse(body));
 }
 
 function createTestDenoHandler(

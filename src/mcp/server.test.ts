@@ -1,6 +1,5 @@
 import { assertEquals } from "@std/assert";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 
 import { buildModelContextToolResponse } from "./_tool_response.ts";
 import { createModelContextServer } from "./server.ts";
@@ -70,6 +69,7 @@ Deno.test("shared MCP application publishes the AI Disclosure contract", async (
 				title: tool.title,
 				description: tool.description,
 				inputSchema: tool.inputSchema,
+				outputSchema: tool.outputSchema,
 				annotations: tool.annotations,
 			},
 			{
@@ -79,7 +79,48 @@ Deno.test("shared MCP application publishes the AI Disclosure contract", async (
 				inputSchema: {
 					type: "object",
 					properties: {},
-					$schema: "http://json-schema.org/draft-07/schema#",
+					$schema: "https://json-schema.org/draft/2020-12/schema",
+				},
+				outputSchema: {
+					type: "object",
+					$schema: "https://json-schema.org/draft/2020-12/schema",
+					oneOf: [
+						{
+							type: "object",
+							properties: {
+								status: { type: "string", const: ModelContextStatus.Known },
+								model: { type: "string", minLength: 1 },
+								reasoningLevel: { type: "string", minLength: 1 },
+								source: { type: "string", minLength: 1 },
+							},
+							required: ["status", "model", "reasoningLevel", "source"],
+							additionalProperties: false,
+						},
+						{
+							type: "object",
+							properties: {
+								status: { type: "string", const: ModelContextStatus.UnknownReasoning },
+								model: { type: "string", minLength: 1 },
+								reasoningLevel: { type: "null" },
+								source: { type: "string", minLength: 1 },
+								reason: { type: "string", minLength: 1 },
+							},
+							required: ["status", "model", "reasoningLevel", "source", "reason"],
+							additionalProperties: false,
+						},
+						{
+							type: "object",
+							properties: {
+								status: { type: "string", const: ModelContextStatus.Unavailable },
+								model: { type: "null" },
+								reasoningLevel: { type: "null" },
+								source: { type: "string", minLength: 1 },
+								reason: { type: "string", minLength: 1 },
+							},
+							required: ["status", "model", "reasoningLevel", "source", "reason"],
+							additionalProperties: false,
+						},
+					],
 				},
 				annotations: {
 					readOnlyHint: true,
@@ -165,7 +206,11 @@ Deno.test("local MCP application retains the model-context resource", async () =
 		]);
 
 		const response = await client.readResource({ uri: MODEL_CONTEXT_RESOURCE_URI });
-		assertEquals(ModelContextSchema.parse(JSON.parse(response.contents[0].text ?? "null")), {
+		const content = response.contents[0];
+		if (content === undefined || !("text" in content)) {
+			throw new Error("Model-context text resource is missing.");
+		}
+		assertEquals(ModelContextSchema.parse(JSON.parse(content.text)), {
 			status: ModelContextStatus.Known,
 			model: "local-model",
 			reasoningLevel: "medium",

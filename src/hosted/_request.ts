@@ -1,4 +1,3 @@
-import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { err, errAsync, ok, ResultAsync as NeverthrowResultAsync } from "neverthrow";
 import { z } from "zod";
 
@@ -14,21 +13,24 @@ const SUPPORTED_HOSTED_TELEMETRY_METHODS = new Set<HostedTelemetryMethod>([
 const SupportedHostedTelemetryMethodSchema = z.nativeEnum(HostedTelemetryMethod).refine((method) =>
 	SUPPORTED_HOSTED_TELEMETRY_METHODS.has(method)
 );
-const McpRequestBodySchema = JSONRPCMessageSchema.or(JSONRPCMessageSchema.array());
-
-type McpRequestBody = JSONRPCMessage | JSONRPCMessage[];
+const TelemetryRequestSchema = z.object({ method: z.string() }).passthrough();
+type JsonValue = boolean | number | string | null | JsonValue[] | { [key: string]: JsonValue };
+const JsonPrimitiveSchema = z.union([z.boolean(), z.number(), z.string(), z.null()]);
+const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
+	z.union([JsonPrimitiveSchema, z.array(JsonValueSchema), z.record(z.string(), JsonValueSchema)])
+);
+const JsonBatchSchema = z.array(JsonValueSchema);
 
 export type ParsedMcpRequest = {
-	body: McpRequestBody;
+	request: Request;
 	method: HostedTelemetryMethod;
+	isBatch: boolean;
 };
 
 export enum HostedRequestIssue {
 	ClientCancelled = "client_cancelled",
 	ForbiddenOrigin = "forbidden_origin",
 	InvalidContentLength = "invalid_content_length",
-	InvalidJson = "invalid_json",
-	InvalidMcpRequest = "invalid_mcp_request",
 	MissingBody = "missing_body",
 	RequestBodyTooLarge = "request_body_too_large",
 	TimedOut = "timed_out",
@@ -42,8 +44,6 @@ const HOSTED_REQUEST_FAILURE_MESSAGES = {
 	[HostedRequestIssue.ClientCancelled]: "The client cancelled the hosted request.",
 	[HostedRequestIssue.ForbiddenOrigin]: "The hosted request origin is forbidden.",
 	[HostedRequestIssue.InvalidContentLength]: "The hosted request content length is invalid.",
-	[HostedRequestIssue.InvalidJson]: "The hosted request body is not valid JSON.",
-	[HostedRequestIssue.InvalidMcpRequest]: "The hosted request body is not a valid MCP request.",
 	[HostedRequestIssue.MissingBody]: "The hosted request body is missing.",
 	[HostedRequestIssue.RequestBodyTooLarge]: "The hosted request body is too large.",
 	[HostedRequestIssue.TimedOut]: "The hosted request timed out.",
@@ -121,24 +121,25 @@ export function readMcpRequest(
 			offset += chunk.byteLength;
 		}
 
-		try {
-			const parsedBody = McpRequestBodySchema.safeParse(JSON.parse(new TextDecoder().decode(requestBytes)));
-			if (!parsedBody.success) {
-				return err(createHostedRequestFailure(HostedRequestIssue.InvalidMcpRequest));
-			}
-			return ok({
-				body: parsedBody.data,
-				method: readTelemetryMethod(parsedBody.data),
-			});
-		} catch (error) {
-			if (error instanceof SyntaxError) {
-				return err(createHostedRequestFailure(HostedRequestIssue.InvalidJson));
-			}
-			throw error;
-		}
+		return ok({
+			request: new Request(request, { body: requestBytes }),
+			method: readTelemetryMethod(requestBytes),
+			isBatch: isJsonBatch(requestBytes),
+		});
 	})();
 
 	return raceWithAbort(resultPromise, request.signal).andThen((result) => result);
+}
+
+function isJsonBatch(body: Uint8Array): boolean {
+	try {
+		return JsonBatchSchema.safeParse(JSON.parse(new TextDecoder().decode(body))).success;
+	} catch (error) {
+		if (error instanceof SyntaxError) {
+			return false;
+		}
+		throw error;
+	}
 }
 
 export function raceWithAbort<T>(
@@ -200,13 +201,20 @@ export function requestAbortReason(signal: AbortSignal): DOMException {
 	return new DOMException("Client closed the request.", "AbortError");
 }
 
-function readTelemetryMethod(body: McpRequestBody): HostedTelemetryMethod {
-	if (Array.isArray(body) || !("method" in body)) {
-		return HostedTelemetryMethod.Unknown;
+function readTelemetryMethod(body: Uint8Array): HostedTelemetryMethod {
+	try {
+		const request = TelemetryRequestSchema.safeParse(JSON.parse(new TextDecoder().decode(body)));
+		if (!request.success) {
+			return HostedTelemetryMethod.Unknown;
+		}
+		const method = SupportedHostedTelemetryMethodSchema.safeParse(request.data.method);
+		return method.success ? method.data : HostedTelemetryMethod.Unsupported;
+	} catch (error) {
+		if (error instanceof SyntaxError) {
+			return HostedTelemetryMethod.Unknown;
+		}
+		throw error;
 	}
-
-	const method = SupportedHostedTelemetryMethodSchema.safeParse(body.method);
-	return method.success ? method.data : HostedTelemetryMethod.Unsupported;
 }
 
 export function readAbortFailure(signal: AbortSignal): HostedRequestFailure {

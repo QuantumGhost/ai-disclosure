@@ -1,4 +1,4 @@
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { createMcpHandler, type McpHttpHandler } from "@modelcontextprotocol/server";
 import { err, ok } from "neverthrow";
 import { z } from "zod";
 
@@ -40,6 +40,7 @@ export const HEALTH_PATH = "/healthz";
 export const READINESS_PATH = "/readyz";
 
 const UnexpectedErrorSchema = z.instanceof(Error);
+const INTERNAL_REQUEST_ID_HEADER = "x-ai-disclosure-request-id";
 
 export enum HostedProbeStatus {
 	Ok = "ok",
@@ -80,6 +81,10 @@ type AuthenticatedMcpPostHandler = (
 	request: Request,
 ) => ResultAsync<Result<HandlerResult, HostedRequestFailure>, AuthenticationFailure>;
 
+type RequestAvailabilityTracker = {
+	availability?: ModelContextStatus;
+};
+
 export function createConfiguredHostedRequestHandler(
 	options: ConfiguredHostedRequestHandlerOptions,
 ): HostedRequestHandler {
@@ -91,11 +96,35 @@ export function createConfiguredHostedRequestHandler(
 
 export function createHostedRequestHandler(options: HostedRequestHandlerOptions): HostedRequestHandler {
 	const resolver = options.resolver ?? createHostedModelContextResolver();
+	const availabilityByRequestId = new Map<string, RequestAvailabilityTracker>();
+	const mcpHandler = createMcpHandler(
+		(context) => {
+			const requestId = context.requestInfo?.headers.get(INTERNAL_REQUEST_ID_HEADER);
+			const tracker = requestId === null || requestId === undefined
+				? undefined
+				: availabilityByRequestId.get(requestId);
+			const requestResolver: ModelContextResolver = {
+				async resolve(requestContext?: ModelContext, signal?: AbortSignal) {
+					const modelContext = await resolver.resolve(requestContext, signal);
+					if (tracker !== undefined) {
+						tracker.availability = modelContext.status;
+					}
+					return modelContext;
+				},
+			};
+			return createModelContextServer({
+				resolver: requestResolver,
+				includeResource: false,
+			});
+		},
+		{ legacy: "stateless", responseMode: "json" },
+	);
 	const authenticatedMcpPost = options.authenticationMiddleware((request) =>
 		handleAuthenticatedMcpPost({
 			request,
 			config: options.config,
-			resolver,
+			mcpHandler,
+			availabilityByRequestId,
 		})
 	);
 
@@ -236,8 +265,6 @@ export function projectHostedFailure(
 				method: HostedTelemetryMethod.Unknown,
 			};
 		case HostedRequestIssue.InvalidContentLength:
-		case HostedRequestIssue.InvalidJson:
-		case HostedRequestIssue.InvalidMcpRequest:
 		case HostedRequestIssue.MissingBody:
 			return {
 				response: jsonErrorResponse(400, "Request body is not valid JSON."),
@@ -250,7 +277,8 @@ export function projectHostedFailure(
 type HandleAuthenticatedMcpPostOptions = {
 	request: Request;
 	config: HostedRuntimeConfig;
-	resolver: ModelContextResolver;
+	mcpHandler: McpHttpHandler;
+	availabilityByRequestId: Map<string, RequestAvailabilityTracker>;
 };
 
 async function handleAuthenticatedMcpPost(
@@ -272,42 +300,51 @@ async function handleAuthenticatedMcpPost(
 		return err(parsedRequestResult.error);
 	}
 	const parsedRequest = parsedRequestResult.value;
-	let availability: ModelContextStatus | undefined;
-	const requestResolver: ModelContextResolver = {
-		async resolve(requestContext?: ModelContext, signal?: AbortSignal) {
-			const modelContext = await options.resolver.resolve(requestContext, signal);
-			availability = modelContext.status;
-			return modelContext;
-		},
-	};
-
-	const server = createModelContextServer({
-		resolver: requestResolver,
-		includeResource: false,
-	});
-	try {
-		const transport = new WebStandardStreamableHTTPServerTransport({
-			sessionIdGenerator: undefined,
-			enableJsonResponse: true,
+	if (parsedRequest.isBatch) {
+		return ok({
+			response: jsonRpcProtocolErrorResponse(400, -32600, "JSON-RPC batches are not supported."),
+			outcome: HostedTelemetryOutcome.InvalidRequest,
+			method: HostedTelemetryMethod.Unknown,
 		});
-		await server.connect(transport);
-		const transportResult = await raceWithAbort<Response>(
-			transport.handleRequest(options.request, { parsedBody: parsedRequest.body }),
+	}
+	const requestId = crypto.randomUUID();
+	parsedRequest.request.headers.set(INTERNAL_REQUEST_ID_HEADER, requestId);
+	const tracker: RequestAvailabilityTracker = {};
+	options.availabilityByRequestId.set(requestId, tracker);
+	try {
+		const handlerResult = await raceWithAbort<Response>(
+			options.mcpHandler.fetch(parsedRequest.request),
 			options.request.signal,
 		);
-		if (transportResult.isErr()) {
-			return err(transportResult.error);
+		if (handlerResult.isErr()) {
+			return err(handlerResult.error);
 		}
-		const transportResponse = transportResult.value;
+		const transportResponse = await bufferTransportResponse(handlerResult.value, options.request.signal);
+		if (transportResponse.isErr()) {
+			return err(transportResponse.error);
+		}
 		return ok({
-			response: transportResponse,
-			outcome: classifyTransportOutcome(transportResponse),
+			response: transportResponse.value,
+			outcome: classifyTransportOutcome(transportResponse.value),
 			method: parsedRequest.method,
-			availability,
+			availability: tracker.availability,
 		});
 	} finally {
-		await server.close();
+		options.availabilityByRequestId.delete(requestId);
 	}
+}
+
+function bufferTransportResponse(
+	response: Response,
+	signal: AbortSignal,
+): ResultAsync<Response, HostedRequestFailure> {
+	return raceWithAbort(response.arrayBuffer(), signal).map((body) =>
+		new Response(body, {
+			status: response.status,
+			statusText: response.statusText,
+			headers: response.headers,
+		})
+	);
 }
 
 async function finalizeResponse(
@@ -357,10 +394,19 @@ function jsonResponse(body: JsonResponseBody, init: ResponseInit = {}): Response
 }
 
 function jsonErrorResponse(status: number, message: string, headers?: HeadersInit): Response {
+	return jsonRpcProtocolErrorResponse(status, -32000, message, headers);
+}
+
+function jsonRpcProtocolErrorResponse(
+	status: number,
+	code: number,
+	message: string,
+	headers?: HeadersInit,
+): Response {
 	return jsonResponse({
 		jsonrpc: "2.0",
 		error: {
-			code: -32000,
+			code,
 			message,
 		},
 		id: null,

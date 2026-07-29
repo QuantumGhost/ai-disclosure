@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertInstanceOf, assertRejects } from "@std/assert";
 import { ok } from "neverthrow";
+import { z } from "zod";
 
 import type { Result } from "../result/result.ts";
 import { HostedTelemetryMethod } from "./_telemetry.ts";
@@ -18,6 +19,12 @@ const VALID_MCP_REQUEST = {
 	method: "tools/list",
 	params: {},
 } as const;
+const ValidMcpRequestSchema = z.object({
+	jsonrpc: z.literal("2.0"),
+	id: z.literal(1),
+	method: z.literal("tools/list"),
+	params: z.object({}),
+});
 
 Deno.test("request origin parsing returns normalized allowed origins and typed rejection", () => {
 	assertEquals(validateOrigin(null, []), ok(null));
@@ -46,18 +53,26 @@ Deno.test("content-length parsing returns typed invalid header failures", () => 
 
 Deno.test("request reading returns the parsed MCP request and releases the stream lock", async () => {
 	const request = createRequest(JSON.stringify(VALID_MCP_REQUEST));
-
-	assertEquals(
-		await readMcpRequest(request, 4_096),
-		ok({
-			body: VALID_MCP_REQUEST,
-			method: HostedTelemetryMethod.ToolsList,
-		}),
-	);
+	const result = await readMcpRequest(request, 4_096);
+	assert(result.isOk());
+	assertEquals(result.value.method, HostedTelemetryMethod.ToolsList);
+	assertEquals(result.value.isBatch, false);
+	assertEquals(ValidMcpRequestSchema.parse(await result.value.request.json()), VALID_MCP_REQUEST);
 	assertEquals(request.body?.locked, false);
 });
 
-Deno.test("request reading returns typed body and syntax failures", async () => {
+Deno.test("request reading identifies only top-level JSON arrays as batches", async () => {
+	const batch = await readMcpRequest(createRequest(JSON.stringify([VALID_MCP_REQUEST])), 4_096);
+	assert(batch.isOk());
+	assertEquals(batch.value.isBatch, true);
+	assertEquals(batch.value.method, HostedTelemetryMethod.Unknown);
+
+	const object = await readMcpRequest(createRequest(JSON.stringify({ values: [] })), 4_096);
+	assert(object.isOk());
+	assertEquals(object.value.isBatch, false);
+});
+
+Deno.test("request reading returns typed body and size failures", async () => {
 	assertRequestFailure(
 		await readMcpRequest(new Request("https://mcp.example/mcp", { method: "POST" }), 4_096),
 		HostedRequestIssue.MissingBody,
@@ -66,14 +81,13 @@ Deno.test("request reading returns typed body and syntax failures", async () => 
 		await readMcpRequest(createRequest("x".repeat(1_025)), 1_024),
 		HostedRequestIssue.RequestBodyTooLarge,
 	);
-	assertRequestFailure(
-		await readMcpRequest(createRequest("{malformed-json"), 4_096),
-		HostedRequestIssue.InvalidJson,
-	);
-	assertRequestFailure(
-		await readMcpRequest(createRequest("{}"), 4_096),
-		HostedRequestIssue.InvalidMcpRequest,
-	);
+	for (const body of ["{malformed-json", "{}"] as const) {
+		const result = await readMcpRequest(createRequest(body), 4_096);
+		assert(result.isOk());
+		assertEquals(result.value.method, HostedTelemetryMethod.Unknown);
+		assertEquals(result.value.isBatch, false);
+		assertEquals(await result.value.request.text(), body);
+	}
 });
 
 Deno.test("request reading preserves unknown stream failures and releases the lock", async () => {

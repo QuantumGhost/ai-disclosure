@@ -1,4 +1,5 @@
 import { assert, assertEquals, assertStrictEquals } from "@std/assert";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { SignJWT } from "jose";
 import { ResultAsync } from "neverthrow";
 import { z } from "zod";
@@ -49,7 +50,7 @@ const AUTH_TOKEN = await createJwt();
 const PROTOCOL_VERSION = "2025-06-18";
 const StatusResponseSchema = z.object({ status: z.nativeEnum(HostedProbeStatus) });
 const JsonRpcErrorResponseSchema = z.object({
-	error: z.object({ message: z.string() }),
+	error: z.object({ code: z.number(), message: z.string() }),
 });
 const ToolListResponseSchema = z.object({
 	result: z.object({
@@ -61,7 +62,45 @@ const ToolResponseSchema = z.object({
 		structuredContent: ModelContextSchema,
 	}),
 });
-const BatchToolResponseSchema = z.array(ToolResponseSchema);
+const ModernCompleteResponseSchema = z.object({
+	result: z.object({
+		resultType: z.literal("complete"),
+		_meta: z.object({
+			"io.modelcontextprotocol/serverInfo": z.object({
+				name: z.literal("ai-disclosure"),
+				version: z.string(),
+			}),
+		}),
+	}).passthrough(),
+}).passthrough();
+const ModernListResponseSchema = z.object({
+	result: z.object({
+		tools: z.array(z.object({ name: z.string() }).passthrough()),
+		resultType: z.literal("complete"),
+		ttlMs: z.literal(0),
+		cacheScope: z.literal("private"),
+		_meta: z.object({
+			"io.modelcontextprotocol/serverInfo": z.object({
+				name: z.literal("ai-disclosure"),
+				version: z.string(),
+			}),
+		}),
+	}).passthrough(),
+}).passthrough();
+const ModernCallRequestSchema = z.object({
+	method: z.literal("tools/call"),
+	params: z.object({
+		_meta: z.object({
+			"io.modelcontextprotocol/protocolVersion": z.literal("2026-07-28"),
+			"io.modelcontextprotocol/clientInfo": z.object({ name: z.string(), version: z.string() }),
+			"io.modelcontextprotocol/clientCapabilities": z.object({}).passthrough(),
+			[CODEX_TURN_METADATA_KEY]: z.object({
+				model: z.string(),
+				reasoning_effort: z.string(),
+			}).passthrough(),
+		}).passthrough(),
+	}).passthrough(),
+}).passthrough();
 
 Deno.test("hosted failure projection preserves exact response and telemetry contracts", async () => {
 	const cases = [
@@ -88,24 +127,6 @@ Deno.test("hosted failure projection preserves exact response and telemetry cont
 			failure: {
 				...createErrorContext(new Error("test request failure")),
 				issue: HostedRequestIssue.InvalidContentLength,
-			},
-			status: 400,
-			message: "Request body is not valid JSON.",
-			outcome: HostedTelemetryOutcome.InvalidRequest,
-		},
-		{
-			failure: {
-				...createErrorContext(new Error("test request failure")),
-				issue: HostedRequestIssue.InvalidJson,
-			},
-			status: 400,
-			message: "Request body is not valid JSON.",
-			outcome: HostedTelemetryOutcome.InvalidRequest,
-		},
-		{
-			failure: {
-				...createErrorContext(new Error("test request failure")),
-				issue: HostedRequestIssue.InvalidMcpRequest,
 			},
 			status: 400,
 			message: "Request body is not valid JSON.",
@@ -242,7 +263,7 @@ Deno.test("hosted handler rejects malformed HTTP request metadata", async () => 
 	);
 });
 
-Deno.test("hosted handler rejects JSON that is not a JSON-RPC message before dispatch", async () => {
+Deno.test("hosted handler delegates invalid non-batch JSON-RPC input to the SDK", async () => {
 	const events: HostedTelemetryEvent[] = [];
 	const handler = createTestHandler({
 		telemetry: {
@@ -254,7 +275,7 @@ Deno.test("hosted handler rejects JSON that is not a JSON-RPC message before dis
 	const response = await handler(createMcpRequest({ method: "tools/call" }));
 
 	assertEquals(response.status, 400);
-	assertEquals(events.map((event) => event.method), [HostedTelemetryMethod.Unknown]);
+	assertEquals(events.map((event) => event.method), [HostedTelemetryMethod.ToolsCall]);
 });
 
 Deno.test("hosted handler sanitizes unexpected application errors", async () => {
@@ -411,7 +432,7 @@ Deno.test("hosted handler returns sanitized failures for invalid JWT classes", a
 	}
 });
 
-Deno.test("hosted handler processes the stateless MCP lifecycle with direct JSON responses", async () => {
+Deno.test("hosted handler processes the SDK-native stateless legacy lifecycle", async () => {
 	const handler = createTestHandler();
 	const initializeResponse = await handler(createMcpRequest({
 		jsonrpc: "2.0",
@@ -424,7 +445,7 @@ Deno.test("hosted handler processes the stateless MCP lifecycle with direct JSON
 		},
 	}));
 	assertEquals(initializeResponse.status, 200);
-	assertEquals(initializeResponse.headers.get("content-type"), "application/json");
+	assertEquals(initializeResponse.headers.get("content-type")?.startsWith("text/event-stream"), true);
 	assertEquals(initializeResponse.headers.has("mcp-session-id"), false);
 
 	const initializedResponse = await handler(createMcpRequest({
@@ -440,14 +461,14 @@ Deno.test("hosted handler processes the stateless MCP lifecycle with direct JSON
 		method: "tools/list",
 		params: {},
 	}));
-	const toolsBody = ToolListResponseSchema.parse(await toolsResponse.json());
+	const toolsBody = await parseMcpResponse(toolsResponse, ToolListResponseSchema);
 	assertEquals(toolsResponse.status, 200);
 	assertEquals(toolsBody.result.tools.map((tool: { name: string }) => tool.name), [
 		CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
 	]);
 
 	const toolResponse = await handler(createMcpRequest(createToolCall(3, "gpt-5.6-sol", "high")));
-	const toolBody = ToolResponseSchema.parse(await toolResponse.json());
+	const toolBody = await parseMcpResponse(toolResponse, ToolResponseSchema);
 	assertEquals(toolResponse.status, 200);
 	assertEquals(toolResponse.headers.has("mcp-session-id"), false);
 	assertEquals(toolBody.result.structuredContent, {
@@ -458,6 +479,95 @@ Deno.test("hosted handler processes the stateless MCP lifecycle with direct JSON
 	});
 });
 
+Deno.test("hosted handler serves modern discovery, deterministic lists, and request-local tool calls", async () => {
+	const handler = createTestHandler();
+	const exchanges: RecordedExchange[] = [];
+	const client = createModernHostedClient(handler, exchanges);
+
+	try {
+		await client.connect(createModernHostedTransport(handler, exchanges));
+		const firstTools = await client.listTools();
+		const secondTools = await client.listTools();
+		assertEquals(firstTools.tools.map((tool) => tool.name), [CURRENT_CODING_AGENT_MODEL_TOOL_NAME]);
+		assertEquals(secondTools.tools.map((tool) => tool.name), [CURRENT_CODING_AGENT_MODEL_TOOL_NAME]);
+
+		const toolResult = await client.callTool({
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
+			arguments: {},
+			_meta: {
+				[CODEX_TURN_METADATA_KEY]: {
+					model: "modern-model",
+					reasoning_effort: "high",
+					workspace: "must-not-survive",
+				},
+			},
+		});
+		assertEquals(toolResult.structuredContent, {
+			status: ModelContextStatus.Known,
+			model: "modern-model",
+			reasoningLevel: "high",
+			source: CODEX_TURN_METADATA_SOURCE,
+		});
+	} finally {
+		await client.close();
+	}
+
+	const discover = findExchange(exchanges, "server/discover");
+	const lists = exchanges.filter((exchange) => exchange.method === "tools/list");
+	const call = findExchange(exchanges, "tools/call");
+	assertEquals(discover.responseContentType, "application/json");
+	assertEquals(
+		ModernCompleteResponseSchema.parse(JSON.parse(discover.responseBody)).result.resultType,
+		"complete",
+	);
+	assertEquals(lists.length, 2);
+	for (const exchange of lists) {
+		assertEquals(exchange.responseContentType, "application/json");
+		const body = ModernListResponseSchema.parse(JSON.parse(exchange.responseBody));
+		assertEquals(body.result.tools.map((tool) => tool.name), [CURRENT_CODING_AGENT_MODEL_TOOL_NAME]);
+	}
+	assertEquals(call.requestHeaders.get("mcp-name"), CURRENT_CODING_AGENT_MODEL_TOOL_NAME);
+	ModernCallRequestSchema.parse(JSON.parse(call.requestBody));
+	ModernCompleteResponseSchema.parse(JSON.parse(call.responseBody));
+});
+
+Deno.test("hosted handler delegates modern routing and version errors to the SDK", async () => {
+	const handler = createTestHandler();
+	const exchanges: RecordedExchange[] = [];
+	const client = createModernHostedClient(handler, exchanges);
+	try {
+		await client.connect(createModernHostedTransport(handler, exchanges));
+		await client.listTools();
+	} finally {
+		await client.close();
+	}
+	const list = findExchange(exchanges, "tools/list");
+
+	const mismatchedHeaders = new Headers(list.requestHeaders);
+	mismatchedHeaders.set("mcp-method", "tools/call");
+	const mismatch = await handler(
+		new Request(`https://mcp.example${MCP_PATH}`, {
+			method: "POST",
+			headers: mismatchedHeaders,
+			body: list.requestBody,
+		}),
+	);
+	assertEquals(mismatch.status, 400);
+	assertEquals(JsonRpcErrorResponseSchema.parse(await mismatch.json()).error.code, -32020);
+
+	const unsupportedHeaders = new Headers(list.requestHeaders);
+	unsupportedHeaders.set("mcp-protocol-version", "2099-01-01");
+	const unsupported = await handler(
+		new Request(`https://mcp.example${MCP_PATH}`, {
+			method: "POST",
+			headers: unsupportedHeaders,
+			body: list.requestBody.replaceAll("2026-07-28", "2099-01-01"),
+		}),
+	);
+	assertEquals(unsupported.status, 400);
+	assertEquals(JsonRpcErrorResponseSchema.parse(await unsupported.json()).error.code, -32022);
+});
+
 Deno.test("hosted handler isolates concurrent request metadata", async () => {
 	const handler = createTestHandler();
 	const responses = await Promise.all([
@@ -465,7 +575,7 @@ Deno.test("hosted handler isolates concurrent request metadata", async () => {
 		handler(createMcpRequest(createToolCall(2, "model-b", "high"))),
 	]);
 	const bodies = await Promise.all(
-		responses.map(async (response) => ToolResponseSchema.parse(await response.json())),
+		responses.map(async (response) => await parseMcpResponse(response, ToolResponseSchema)),
 	);
 
 	assertEquals([
@@ -478,16 +588,31 @@ Deno.test("hosted handler isolates concurrent request metadata", async () => {
 	], ["low", "high"]);
 });
 
-Deno.test("hosted handler preserves JSON-RPC batch dispatch", async () => {
-	const handler = createTestHandler();
+Deno.test("hosted handler rejects every JSON-RPC batch without executing elements", async () => {
+	let resolutionCount = 0;
+	const handler = createTestHandler({
+		resolver: {
+			resolve(): Promise<ModelContext> {
+				resolutionCount += 1;
+				return Promise.resolve({
+					status: ModelContextStatus.Unavailable,
+					model: null,
+					reasoningLevel: null,
+					source: "none",
+					reason: "No model context was available.",
+				});
+			},
+		},
+	});
 	const response = await handler(createMcpRequest([
 		createToolCall(1, "model-a", "low"),
 		createToolCall(2, "model-b", "high"),
 	]));
-	const bodies = BatchToolResponseSchema.parse(await response.json());
+	const body = JsonRpcErrorResponseSchema.parse(await response.json());
 
-	assertEquals(response.status, 200);
-	assertEquals(bodies.map((body) => body.result.structuredContent.model), ["model-a", "model-b"]);
+	assertEquals(response.status, 400);
+	assertEquals(body.error.code, -32600);
+	assertEquals(resolutionCount, 0);
 });
 
 Deno.test("hosted handler enforces request size without application rate limiting", async () => {
@@ -643,6 +768,7 @@ Deno.test("hosted handler sanitizes invalid requests and operational telemetry",
 
 type CreateTestHandlerOptions = {
 	allowedOrigins?: string;
+	resolver?: ModelContextResolver;
 	telemetry?: { record(event: HostedTelemetryEvent): void | Promise<void> };
 };
 
@@ -653,6 +779,7 @@ function createTestHandler(options: CreateTestHandlerOptions = {}) {
 			jwtSecret: JWT_SECRET,
 			allowedOrigins: options.allowedOrigins,
 		}),
+		resolver: options.resolver,
 		telemetry: options.telemetry,
 	});
 }
@@ -742,4 +869,69 @@ async function responseSnapshot(
 		status: response.status,
 		body: StatusResponseSchema.parse(await response.json()),
 	};
+}
+
+async function parseMcpResponse<TSchema extends z.ZodType>(
+	response: Response,
+	responseSchema: TSchema,
+): Promise<z.output<TSchema>> {
+	const body = await response.text();
+	if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
+		const dataLine = body.split("\n").find((line) => line.startsWith("data: "));
+		if (dataLine === undefined) {
+			throw new Error("MCP SSE response did not contain a data event.");
+		}
+		return responseSchema.parse(JSON.parse(dataLine.slice("data: ".length)));
+	}
+	return responseSchema.parse(JSON.parse(body));
+}
+
+type RecordedExchange = {
+	method: string;
+	requestBody: string;
+	requestHeaders: Headers;
+	responseBody: string;
+	responseContentType: string | null;
+};
+
+function createModernHostedClient(
+	_handler: ReturnType<typeof createTestHandler>,
+	_exchanges: RecordedExchange[],
+): Client {
+	return new Client({
+		name: "ai-disclosure-modern-test-client",
+		version: "0.1.0",
+	}, {
+		versionNegotiation: { mode: { pin: "2026-07-28" } },
+	});
+}
+
+function createModernHostedTransport(
+	handler: ReturnType<typeof createTestHandler>,
+	exchanges: RecordedExchange[],
+): StreamableHTTPClientTransport {
+	return new StreamableHTTPClientTransport(new URL(`https://mcp.example${MCP_PATH}`), {
+		requestInit: { headers: { authorization: `Bearer ${AUTH_TOKEN}` } },
+		fetch: async (input, init) => {
+			const request = new Request(input, init);
+			const requestBody = await request.clone().text();
+			const response = await handler(request);
+			exchanges.push({
+				method: request.headers.get("mcp-method") ?? "unknown",
+				requestBody,
+				requestHeaders: new Headers(request.headers),
+				responseBody: await response.clone().text(),
+				responseContentType: response.headers.get("content-type"),
+			});
+			return response;
+		},
+	});
+}
+
+function findExchange(exchanges: RecordedExchange[], method: string): RecordedExchange {
+	const exchange = exchanges.find((candidate) => candidate.method === method);
+	if (exchange === undefined) {
+		throw new Error(`Missing recorded MCP exchange for ${method}.`);
+	}
+	return exchange;
 }

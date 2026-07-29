@@ -1,9 +1,4 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import {
-	StreamableHTTPClientTransport,
-	StreamableHTTPError,
-} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { McpError } from "@modelcontextprotocol/sdk/types.js";
+import { Client, ProtocolError, SdkHttpError, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { err, ok, ResultAsync as NeverthrowResultAsync } from "neverthrow";
 import { z } from "zod";
 
@@ -68,6 +63,8 @@ async function runDiscovery(
 	const client = new Client({
 		name: "ai-disclosure-model-context-evaluation",
 		version: "0.1.0",
+	}, {
+		versionNegotiation: { mode: "auto" },
 	});
 	const headers = new Headers();
 	if (options.authentication.mode === EvaluationAuthenticationMode.Bearer) {
@@ -88,8 +85,8 @@ async function runDiscovery(
 	} catch (error) {
 		const expectedFailure = z.union([
 			z.instanceof(ExpectedDiscoveryError),
-			z.instanceof(McpError),
-			z.instanceof(StreamableHTTPError),
+			z.instanceof(ProtocolError),
+			z.instanceof(SdkHttpError),
 		]).safeParse(error);
 		if (expectedFailure.success) {
 			return err(evaluationFailure(

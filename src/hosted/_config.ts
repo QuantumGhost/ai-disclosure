@@ -109,7 +109,7 @@ export function parseHostedRuntimeConfig(
 	});
 }
 
-function parseHostedConfigSetting(issuePath: string | number | undefined): HostedConfigSetting {
+function parseHostedConfigSetting(issuePath: PropertyKey | undefined): HostedConfigSetting {
 	switch (issuePath) {
 		case HostedConfigSetting.AllowedOrigins:
 			return HostedConfigSetting.AllowedOrigins;

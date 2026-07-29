@@ -4,7 +4,7 @@ import * as pluginHelpers from "./_plugin.ts";
 import { buildPluginSmokeCommands, createPluginSmokeEnvironment } from "./_plugin.ts";
 
 const PluginHelpersSchema = z.object({
-	parseInstalledPluginPath: z.function().args(z.string()).returns(z.string()),
+	parseInstalledPluginPath: z.function({ input: [z.string()], output: z.string() }),
 });
 
 Deno.test("plugin smoke commands register and install only the repository marketplace", () => {

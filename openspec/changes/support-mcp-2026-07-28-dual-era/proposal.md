@@ -9,21 +9,25 @@ a modern-only cutover.
 ## What Changes
 
 - Replace the monolithic MCP TypeScript SDK v1 dependency with the official split v2 server and client packages.
+- Upgrade repository-owned schemas from Zod 3 to Zod 4 because the v2 server's Standard Schema JSON contract is
+  not satisfied by Zod 3; this change owns that migration so MCP schemas remain direct, concrete validators.
 - Serve MCP `2026-07-28` and initialization-based 2025 revisions from one shared MCP application factory over both
   Streamable HTTP and stdio.
 - Use the v2 Web Standard HTTP entry to provide `server/discover`, per-request protocol metadata, standard header
   validation, protocol-version errors, result discriminators, and required cache hints while preserving direct JSON
-  responses and request isolation.
+  responses for modern requests and request isolation.
 - Preserve legacy stateless HTTP and stdio behavior for Codex and other clients that still send `initialize` and
   `notifications/initialized`.
 - Define the model-context tool with concrete input and output schemas and continue extracting only the existing
   Codex turn metadata from request-local `_meta`.
 - Refactor the hosted body-size boundary so it buffers each request once, preserves timeout and cancellation, and
-  delegates era-specific protocol parsing and error projection to the SDK.
-- Replace initialization-only smoke measurements with explicit modern and legacy protocol coverage, and add
-  conformance checks for modern headers, discovery, results, errors, and cache fields.
-- Remove JSON-RPC batch handling from the hosted MCP endpoint contract because the `2026-07-28` Streamable HTTP
-  binding requires one request or notification per POST.
+  delegates era-specific protocol parsing and error projection to the SDK, except for rejecting top-level JSON
+  arrays as the endpoint's universal no-batch policy.
+- Replace initialization-only smoke measurements with explicit modern and legacy protocol coverage, add modern
+  protocol-contract fixtures for headers, discovery, results, errors, and cache fields, and run applicable official
+  conformance scenarios for the legacy era supported by the current conformance runner.
+- Remove JSON-RPC batch handling from the hosted MCP endpoint contract. The bounded-body HTTP boundary rejects any
+  top-level JSON array with `-32600` before SDK dispatch and executes no elements in either protocol era.
 - Keep the existing `none` and custom HS256 bearer authentication modes unchanged. Standards-based MCP OAuth
   protected-resource discovery, audience validation, and scope challenges remain a separate change.
 
@@ -47,8 +51,9 @@ None.
 - Affected packages: `src/mcp`, `src/hosted`, `src/process`, `src/smoke`, and `src/evaluation`.
 - Affected integration surfaces: `main.ts` stdio mode, the shared `/mcp` hosted endpoint, Deno Deploy, Cloudflare
   Workers, self-hosted Deno, the Codex Plugin smoke path, and model-context evaluation discovery.
-- Dependencies: replace `@modelcontextprotocol/sdk` v1 imports with the official v2 server and client packages;
-  retain the existing Web Standard runtime model and avoid adding a framework.
+- Dependencies: replace `@modelcontextprotocol/sdk` v1 imports with the official v2 server and client packages,
+  migrate repository schemas to Zod 4, retain the existing Web Standard runtime model, and avoid adding a
+  framework or schema adapter.
 - Tests and documentation: update unit and integration fixtures, hosted smoke metrics, deployment assertions,
   `README.md`, `ARCHITECTURE.md`, and the affected OpenSpec requirements.
 - Compatibility: existing tool names, resource URI, normalized response fields, production unauthenticated mode,

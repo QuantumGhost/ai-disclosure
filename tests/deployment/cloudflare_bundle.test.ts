@@ -3,8 +3,9 @@ import { z } from "zod";
 
 const FORBIDDEN_PROCESS_DEPENDENCIES = [
 	"node:process",
-	"StdioServerTransport",
-	"server/stdio",
+	"node:stream",
+	"class StdioServerTransport",
+	"@modelcontextprotocol/server/stdio",
 ] as const;
 const WranglerConfigSchema = z.object({
 	main: z.string(),

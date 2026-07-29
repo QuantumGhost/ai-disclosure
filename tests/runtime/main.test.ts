@@ -1,6 +1,6 @@
 import { assertEquals } from "@std/assert";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { CURRENT_CODING_AGENT_MODEL_TOOL_NAME, MODEL_CONTEXT_RESOURCE_URI } from "../../src/mcp/protocol.ts";
 import {
@@ -35,7 +35,11 @@ Deno.test("stdio MCP server serves tool and resource through the root entry poin
 			MODEL_CONTEXT_RESOURCE_URI,
 		]);
 		const resourceResponse = await client.readResource({ uri: MODEL_CONTEXT_RESOURCE_URI });
-		assertEquals(ModelContextSchema.parse(JSON.parse(resourceResponse.contents[0].text ?? "null")), {
+		const content = resourceResponse.contents[0];
+		if (content === undefined || !("text" in content)) {
+			throw new Error("Model-context text resource is missing.");
+		}
+		assertEquals(ModelContextSchema.parse(JSON.parse(content.text)), {
 			status: ModelContextStatus.Known,
 			model: "gpt-5-codex",
 			reasoningLevel: "high",
@@ -94,6 +98,34 @@ Deno.test("explicit stdio mode preserves the default startup contract", async ()
 	}, "stdio");
 });
 
+Deno.test("stdio MCP server serves modern discovery and request-local metadata", async () => {
+	await withStdioClient(
+		{},
+		async (client) => {
+			const response = await client.callTool({
+				name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
+				arguments: {},
+				_meta: {
+					"x-codex-turn-metadata": {
+						model: "modern-stdio-model",
+						reasoning_effort: "medium",
+					},
+				},
+			});
+			assertEquals(response.structuredContent, {
+				status: ModelContextStatus.Known,
+				model: "modern-stdio-model",
+				reasoningLevel: "medium",
+				source: "request:x-codex-turn-metadata",
+			});
+			const resources = await client.listResources();
+			assertEquals(resources.resources.map((resource) => resource.uri), [MODEL_CONTEXT_RESOURCE_URI]);
+		},
+		undefined,
+		true,
+	);
+});
+
 Deno.test("stdio MCP server sanitizes malformed JSON environment context", async () => {
 	await withStdioClient({
 		CODEX_MODEL_CONTEXT: "{malformed-json",
@@ -116,6 +148,7 @@ async function withStdioClient(
 	serverEnvironment: Record<string, string>,
 	run: (client: Client) => Promise<void>,
 	processMode?: "stdio",
+	modern = false,
 ): Promise<void> {
 	const transport = new StdioClientTransport({
 		command: "deno",
@@ -124,7 +157,10 @@ async function withStdioClient(
 		env: inheritDenoTestEnvironment(serverEnvironment),
 		stderr: "pipe",
 	});
-	const client = new Client(CLIENT_INFO);
+	const client = new Client(
+		CLIENT_INFO,
+		modern ? { versionNegotiation: { mode: { pin: "2026-07-28" } } } : undefined,
+	);
 
 	await client.connect(transport);
 	try {

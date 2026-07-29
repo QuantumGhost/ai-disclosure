@@ -40,8 +40,9 @@ const ToolResponseSchema = z.object({
 	}),
 });
 const HostedSmokeReportSchema = z.object({
+	protocolVersion: z.literal("2026-07-28"),
 	samples: z.number(),
-	initializeMs: z.object({
+	discoveryMs: z.object({
 		p50: z.number(),
 		p95: z.number(),
 	}),
@@ -81,7 +82,7 @@ Deno.test("self-hosted Deno entry point serves MCP and shuts down gracefully", a
 			fetchMcp(port, createToolCall(4, "malformed-metadata")),
 		]);
 		const bodies = await Promise.all(
-			responses.map(async (response) => ToolResponseSchema.parse(await response.json())),
+			responses.map(async (response) => await parseMcpResponse(response, ToolResponseSchema)),
 		);
 
 		assertEquals(responses.map((response) => response.status), [200, 200, 200, 200]);
@@ -249,8 +250,9 @@ Deno.test("hosted smoke runner verifies protocol scenarios and reports latency p
 			concurrentIsolation: true,
 		});
 		assertEquals(report.samples, 3);
-		assertEquals(typeof report.initializeMs.p50, "number");
-		assertEquals(typeof report.initializeMs.p95, "number");
+		assertEquals(report.protocolVersion, "2026-07-28");
+		assertEquals(typeof report.discoveryMs.p50, "number");
+		assertEquals(typeof report.discoveryMs.p95, "number");
 		assertEquals(typeof report.toolCallMs.p50, "number");
 		assertEquals(typeof report.toolCallMs.p95, "number");
 		assertEquals(JSON.stringify(report).includes(JWT_TOKEN), false);
@@ -333,6 +335,21 @@ function fetchMcp(
 		headers: createMcpHeaders(options),
 		body: JSON.stringify(body),
 	});
+}
+
+async function parseMcpResponse<TSchema extends z.ZodType>(
+	response: Response,
+	responseSchema: TSchema,
+): Promise<z.output<TSchema>> {
+	const body = await response.text();
+	if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
+		const dataLine = body.split("\n").find((line) => line.startsWith("data: "));
+		if (dataLine === undefined) {
+			throw new Error("MCP SSE response did not contain a data event.");
+		}
+		return responseSchema.parse(JSON.parse(dataLine.slice("data: ".length)));
+	}
+	return responseSchema.parse(JSON.parse(body));
 }
 
 function createMcpHeaders(

@@ -107,10 +107,15 @@ contract from hosted tool calls.
 
 Concrete transport modules compose this shared application:
 
-- `src/process/_stdio.ts` creates the shared server with the local resolver and resource enabled, then connects
-  `StdioServerTransport`.
-- `src/hosted/_handler.ts` creates the shared server with the hosted resolver and resource disabled, then connects
-  a fresh `WebStandardStreamableHTTPServerTransport` for each POST.
+- `src/process/_stdio.ts` calls `serveStdio` with the shared factory, local resolver, and resource enabled. The SDK
+  selects modern or initialization-based serving for the connection.
+- `src/hosted/_handler.ts` composes the shared factory with `createMcpHandler` using modern direct JSON responses
+  and the SDK-native stateless legacy fallback. The handler creates a fresh application instance for each POST.
+
+The repository imports the split `@modelcontextprotocol/server` and `@modelcontextprotocol/client` v2 packages.
+Repository schemas use Zod 4 directly so tool input and output contracts satisfy the SDK's Standard Schema JSON
+requirements without a schema adapter. Stdio imports remain confined to the process package and outside the
+serverless dependency graph.
 
 This boundary keeps tool names, normalization, structured output, and model-free fallbacks identical without
 coupling application behavior to transport lifecycle.
@@ -156,18 +161,19 @@ sequenceDiagram
 	Client->>Boundary: POST /mcp + optional Bearer JWT
 	Boundary->>Boundary: Validate origin and run authentication middleware
 	Boundary->>Boundary: Enforce size and timeout bounds
-	Boundary->>Boundary: Parse JSON and create request-scoped transport
+	Boundary->>Boundary: Buffer bounded bytes and reject top-level arrays
 	Boundary->>App: Dispatch MCP request
 	App->>Resolver: Resolve tools/call metadata
 	Resolver-->>App: Normalized ModelContext
-	App-->>Boundary: Direct JSON-RPC response
-	Boundary-->>Client: JSON without MCP-Session-Id
-	Boundary->>Boundary: Close server and transport state
+	App-->>Boundary: Era-correct SDK response
+	Boundary-->>Client: Modern JSON or legacy SSE without MCP-Session-Id
+	Boundary->>Boundary: Release request correlation and protocol state
 ```
 
-GET and DELETE on `/mcp` return 405. The server does not create a session ID, a standalone SSE stream,
-sticky-routing requirement, or cross-request protocol state. Initialize, initialized notifications, tool discovery,
-and tool calls may reach different serverless instances.
+GET and DELETE on `/mcp` return 405. The server does not create a session ID, sticky-routing requirement, or
+cross-request protocol state. Modern requests are self-contained and receive direct JSON. The built-in stateless
+legacy compatibility path may return a finite SSE response consumed by Codex. Initialize, initialized
+notifications, tool discovery, and tool calls may reach different serverless instances.
 
 The handler releases server and transport resources after every request. Client cancellation and the configured
 deadline abort in-flight work. Self-hosted Deno also handles `SIGINT` and `SIGTERM` by aborting the listener and
@@ -180,8 +186,13 @@ Security controls run before MCP dispatch in this order:
 1. establish the request deadline and cancellation propagation;
 2. normalize and validate `Origin` when one is present;
 3. run the configured authentication middleware;
-4. reject a declared or streamed body beyond the configured byte limit; and
-5. parse JSON and dispatch MCP.
+4. reject a declared or streamed body beyond the configured byte limit;
+5. reject any top-level JSON array with `-32600` without executing an element; and
+6. rebuild the request and let the SDK parse, classify, validate, and dispatch MCP.
+
+The top-level-array check is the only MCP-shaped policy in the HTTP boundary. It does not validate JSON-RPC
+messages or select protocol eras. The SDK owns all non-batch parsing, modern envelope and routing-header checks,
+protocol-version errors, method dispatch, result discriminators, cache hints, and server identity metadata.
 
 The default empty origin allowlist accepts non-browser clients that omit `Origin` and rejects all requests that
 include it. Authentication controls access to the service but does not authenticate the model value inside request
@@ -295,8 +306,9 @@ configuration, argument construction, event parsing, classification, and metrics
 The explicit `eval:model-context-tool-selection` task performs discovery and sequential model trials only when a
 contributor supplies a target endpoint and model matrix.
 
-`src/smoke/hosted.ts` exercises a running endpoint at the protocol boundary. It verifies status semantics,
-concurrent isolation, absent session headers, and cold-start, initialize, and tool-call latency thresholds.
+`src/smoke/hosted.ts` exercises a running endpoint through the v2 client pinned to MCP `2026-07-28`. It verifies
+modern discovery and listing, status semantics, concurrent isolation, absent session headers, and cold-start,
+discovery, and tool-call latency thresholds.
 
 `src/smoke/codex.ts` launches a real Codex CLI client with an isolated `temp/codex` home, ephemeral configuration,
 ignored user rules, and a read-only sandbox. A local proxy rewrites only test requests to produce known, unknown,
@@ -304,7 +316,7 @@ and unavailable metadata scenarios. The runner never reads or writes the develop
 
 `src/smoke/plugin.ts` installs the repository Marketplace with a temporary Codex home, removes inherited MCP bearer
 credentials, parses the actual `installedPath` reported by Codex, and validates the cached skill and hosted MCP
-declaration. Codex CLI 0.145.0 is the initial Plugin schema and installation baseline.
+declaration. Codex CLI 0.146.0 is the validated Plugin and legacy hosted compatibility baseline.
 
 Deployment definitions are regression-tested so Deno Deploy and Cloudflare select `serverless.ts`, Docker and
 systemd invoke `main.ts serve`, Caddy retains the self-hosted route, and no manifest embeds secrets. A Wrangler

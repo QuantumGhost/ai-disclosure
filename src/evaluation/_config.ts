@@ -119,7 +119,7 @@ export function parseEvaluationConfig(
 	});
 }
 
-function configSettingFromPath(path: string | number | undefined): EvaluationConfigSetting {
+function configSettingFromPath(path: PropertyKey | undefined): EvaluationConfigSetting {
 	switch (path) {
 		case "targetUrl":
 			return EvaluationConfigSetting.TargetUrl;

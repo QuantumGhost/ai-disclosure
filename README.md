@@ -16,7 +16,7 @@ changes.
 
 ## Install the Codex Plugin
 
-Codex CLI 0.145.0 is the validated baseline. Register this repository as the `quantumlab` marketplace and install
+Codex CLI 0.146.0 is the validated baseline. Register this repository as the `quantumlab` marketplace and install
 the Plugin:
 
 ```bash
@@ -67,9 +67,10 @@ into one of three states:
 - `unknown`: the model is available but reasoning effort is not; or
 - `unavailable`: no supported explicit model source is available.
 
-Hosted and local stdio modes share the same tool and response contract. Hosted mode is stateless Streamable HTTP
-and exposes only the tool. Local stdio also exposes the `context://coding-agent/model` resource and supports local
-file and environment fallbacks.
+Hosted and local stdio modes share the same tool and response contract. Both accept MCP `2026-07-28` and supported
+initialization-based 2025 clients. Hosted mode is stateless Streamable HTTP and exposes only the tool. Local stdio
+also exposes the `context://coding-agent/model` resource and supports local file and environment fallbacks. Codex
+CLI 0.146.0 currently uses the initialization-based compatibility path.
 
 ## Register the hosted server manually
 
@@ -98,9 +99,14 @@ share the same Codex MCP configuration on a host.
 The health endpoints expose no model context and do not dispatch MCP methods. Readiness currently indicates that
 the handler is running and its startup configuration was valid; it is not a deep dependency check.
 
-Each MCP POST creates fresh protocol state, returns a direct JSON response, and closes it without issuing
-`MCP-Session-Id` or maintaining a standalone SSE stream. Calls do not depend on process affinity or an earlier
-initialize request reaching the same runtime instance.
+Each MCP POST creates fresh protocol state and closes it without issuing `MCP-Session-Id`. Modern `2026-07-28`
+requests are self-contained, require `MCP-Protocol-Version` and `Mcp-Method` headers plus `Mcp-Name` for named
+operations, and receive direct JSON responses. Initialization-based clients use the SDK-native stateless legacy
+response framing, which Codex consumes as SSE. Neither path depends on process affinity or an earlier initialize
+request reaching the same runtime instance.
+
+The endpoint accepts exactly one JSON-RPC request or notification per POST. Any top-level JSON array is rejected
+with JSON-RPC code `-32600` before MCP dispatch, so no batch element executes in either protocol era.
 
 ## Run hosted mode locally
 
@@ -152,8 +158,9 @@ by default, model metadata is never trusted for authorization, and the Cloudflar
 and bot controls. There is no application-level quota, authenticated caller identity, or cost isolation, so abuse
 can still consume platform capacity. The default local listener is `0.0.0.0:8000`.
 
-The smoke runner verifies health, known, unknown, and unavailable model context, concurrent request isolation,
-absent session headers, and latency thresholds.
+The smoke runner negotiates MCP `2026-07-28` and verifies modern discovery, deterministic tool listing, known,
+unknown, and unavailable model context, concurrent request isolation, absent session headers, and discovery and
+tool-call latency thresholds.
 
 ## Hosted runtime configuration
 
