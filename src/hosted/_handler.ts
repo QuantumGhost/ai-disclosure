@@ -83,6 +83,7 @@ type AuthenticatedMcpPostHandler = (
 
 type RequestAvailabilityTracker = {
 	availability?: ModelContextStatus;
+	unexpectedError?: Error;
 };
 
 export function createConfiguredHostedRequestHandler(
@@ -105,11 +106,21 @@ export function createHostedRequestHandler(options: HostedRequestHandlerOptions)
 				: availabilityByRequestId.get(requestId);
 			const requestResolver: ModelContextResolver = {
 				async resolve(requestContext?: ModelContext, signal?: AbortSignal) {
-					const modelContext = await resolver.resolve(requestContext, signal);
-					if (tracker !== undefined) {
-						tracker.availability = modelContext.status;
+					try {
+						const modelContext = await resolver.resolve(requestContext, signal);
+						if (tracker !== undefined) {
+							tracker.availability = modelContext.status;
+						}
+						return modelContext;
+					} catch (error) {
+						if (tracker !== undefined) {
+							const parsedError = UnexpectedErrorSchema.safeParse(error);
+							tracker.unexpectedError = parsedError.success
+								? parsedError.data
+								: new Error("A non-Error value was thrown.");
+						}
+						throw error;
 					}
-					return modelContext;
 				},
 			};
 			return createModelContextServer({
@@ -307,6 +318,17 @@ async function handleAuthenticatedMcpPost(
 			method: HostedTelemetryMethod.Unknown,
 		});
 	}
+	if (parsedRequest.isModern && parsedRequest.request.headers.get("mcp-protocol-version") === null) {
+		return ok({
+			response: jsonRpcProtocolErrorResponse(
+				400,
+				-32020,
+				"Bad Request: the modern MCP request is missing the required MCP-Protocol-Version header.",
+			),
+			outcome: HostedTelemetryOutcome.InvalidRequest,
+			method: parsedRequest.method,
+		});
+	}
 	const requestId = crypto.randomUUID();
 	parsedRequest.request.headers.set(INTERNAL_REQUEST_ID_HEADER, requestId);
 	const tracker: RequestAvailabilityTracker = {};
@@ -318,6 +340,9 @@ async function handleAuthenticatedMcpPost(
 		);
 		if (handlerResult.isErr()) {
 			return err(handlerResult.error);
+		}
+		if (tracker.unexpectedError !== undefined) {
+			throw tracker.unexpectedError;
 		}
 		const transportResponse = await bufferTransportResponse(handlerResult.value, options.request.signal);
 		if (transportResponse.isErr()) {

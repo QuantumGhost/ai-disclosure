@@ -57,8 +57,31 @@ Deno.test("request reading returns the parsed MCP request and releases the strea
 	assert(result.isOk());
 	assertEquals(result.value.method, HostedTelemetryMethod.ToolsList);
 	assertEquals(result.value.isBatch, false);
+	assertEquals(result.value.isModern, false);
 	assertEquals(ValidMcpRequestSchema.parse(await result.value.request.json()), VALID_MCP_REQUEST);
 	assertEquals(request.body?.locked, false);
+});
+
+Deno.test("request reading identifies SDK-classified modern requests", async () => {
+	const modernRequest = {
+		jsonrpc: "2.0",
+		id: 1,
+		method: "tools/list",
+		params: {
+			_meta: {
+				"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+				"io.modelcontextprotocol/clientInfo": {
+					name: "request-test-client",
+					version: "0.1.0",
+				},
+				"io.modelcontextprotocol/clientCapabilities": {},
+			},
+		},
+	};
+	const result = await readMcpRequest(createRequest(JSON.stringify(modernRequest)), 4_096);
+
+	assert(result.isOk());
+	assertEquals(result.value.isModern, true);
 });
 
 Deno.test("request reading identifies only top-level JSON arrays as batches", async () => {

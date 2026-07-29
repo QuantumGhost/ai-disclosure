@@ -1,3 +1,4 @@
+import { classifyInboundRequest } from "@modelcontextprotocol/server";
 import { err, errAsync, ok, ResultAsync as NeverthrowResultAsync } from "neverthrow";
 import { z } from "zod";
 
@@ -25,6 +26,7 @@ export type ParsedMcpRequest = {
 	request: Request;
 	method: HostedTelemetryMethod;
 	isBatch: boolean;
+	isModern: boolean;
 };
 
 export enum HostedRequestIssue {
@@ -125,6 +127,7 @@ export function readMcpRequest(
 			request: new Request(request, { body: requestBytes }),
 			method: readTelemetryMethod(requestBytes),
 			isBatch: isJsonBatch(requestBytes),
+			isModern: isModernRequest(request, requestBytes),
 		});
 	})();
 
@@ -134,6 +137,27 @@ export function readMcpRequest(
 function isJsonBatch(body: Uint8Array): boolean {
 	try {
 		return JsonBatchSchema.safeParse(JSON.parse(new TextDecoder().decode(body))).success;
+	} catch (error) {
+		if (error instanceof SyntaxError) {
+			return false;
+		}
+		throw error;
+	}
+}
+
+function isModernRequest(request: Request, body: Uint8Array): boolean {
+	try {
+		const parsedBody = JsonValueSchema.parse(JSON.parse(new TextDecoder().decode(body)));
+		const protocolVersionHeader = request.headers.get("mcp-protocol-version");
+		const mcpMethodHeader = request.headers.get("mcp-method");
+		const mcpNameHeader = request.headers.get("mcp-name");
+		return classifyInboundRequest({
+			httpMethod: request.method,
+			body: parsedBody,
+			...(protocolVersionHeader === null ? {} : { protocolVersionHeader }),
+			...(mcpMethodHeader === null ? {} : { mcpMethodHeader }),
+			...(mcpNameHeader === null ? {} : { mcpNameHeader }),
+		}).kind === "modern";
 	} catch (error) {
 		if (error instanceof SyntaxError) {
 			return false;

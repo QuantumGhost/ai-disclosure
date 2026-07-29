@@ -17,7 +17,7 @@ export async function startProcessRuntime(args: readonly string[] = Deno.args): 
 	}
 
 	if (modeResult.value === ProcessMode.Stdio) {
-		await startModelContextServer();
+		startModelContextServer();
 		return;
 	}
 

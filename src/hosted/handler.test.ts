@@ -50,7 +50,13 @@ const AUTH_TOKEN = await createJwt();
 const PROTOCOL_VERSION = "2025-06-18";
 const StatusResponseSchema = z.object({ status: z.nativeEnum(HostedProbeStatus) });
 const JsonRpcErrorResponseSchema = z.object({
-	error: z.object({ code: z.number(), message: z.string() }),
+	error: z.object({
+		code: z.number(),
+		message: z.string(),
+		data: z.object({
+			supported: z.array(z.string()).optional(),
+		}).passthrough().optional(),
+	}),
 });
 const ToolListResponseSchema = z.object({
 	result: z.object({
@@ -321,6 +327,63 @@ Deno.test("hosted handler normalizes a non-Error throw only at the exception bou
 	assertEquals(reportedError.message, "A non-Error value was thrown.");
 });
 
+Deno.test("hosted handler preserves resolver failures for the outer exception boundary", async () => {
+	const cases = [
+		{
+			rejection: new Error("sensitive provider failure"),
+			expectedReportedMessage: "sensitive provider failure",
+		},
+		{
+			rejection: "sensitive non-error provider failure",
+			expectedReportedMessage: "A non-Error value was thrown.",
+		},
+	] as const;
+
+	for (const testCase of cases) {
+		const events: HostedTelemetryEvent[] = [];
+		const reportedErrors: Error[] = [];
+		const handler = createHostedRequestHandler({
+			authenticationMiddleware: createAuthenticationMiddleware(
+				parseTestHostedRuntimeConfig({ authMode: AuthMode.None }),
+			),
+			config: parseTestHostedRuntimeConfig({ authMode: AuthMode.None }),
+			resolver: {
+				resolve(): Promise<ModelContext> {
+					return Promise.reject(testCase.rejection);
+				},
+			},
+			telemetry: {
+				record(event): void {
+					events.push(event);
+				},
+			},
+			reportUnexpectedError(error): void {
+				reportedErrors.push(error);
+			},
+		});
+
+		const response = await handler(createMcpRequest(createToolCall(1, "model-a", "high"), {
+			includeAuthorization: false,
+		}));
+		const responseText = await response.text();
+
+		assertEquals(response.status, 500);
+		assertEquals(
+			JsonRpcErrorResponseSchema.parse(JSON.parse(responseText)).error.message,
+			"Internal server error.",
+		);
+		assertEquals(responseText.includes("sensitive"), false);
+		assertEquals(events.map((event) => event.outcome), [HostedTelemetryOutcome.InternalError]);
+		assertEquals(reportedErrors.length, 1);
+		const reportedError = reportedErrors[0];
+		assert(reportedError !== undefined);
+		assertEquals(reportedError.message, testCase.expectedReportedMessage);
+		if (testCase.rejection instanceof Error) {
+			assertStrictEquals(reportedError, testCase.rejection);
+		}
+	}
+});
+
 Deno.test("hosted handler preserves unknown verifier failures for the outer exception boundary", async () => {
 	const events: HostedTelemetryEvent[] = [];
 	const unexpectedError = new Error("sensitive verifier failure");
@@ -531,41 +594,72 @@ Deno.test("hosted handler serves modern discovery, deterministic lists, and requ
 	ModernCompleteResponseSchema.parse(JSON.parse(call.responseBody));
 });
 
-Deno.test("hosted handler delegates modern routing and version errors to the SDK", async () => {
-	const handler = createTestHandler();
+Deno.test("hosted handler delegates modern routing and version errors to the SDK without execution", async () => {
+	let resolutionCount = 0;
+	const handler = createTestHandler({
+		resolver: {
+			resolve(requestContext?: ModelContext): Promise<ModelContext> {
+				resolutionCount += 1;
+				return Promise.resolve(requestContext ?? unavailableModelContext());
+			},
+		},
+	});
 	const exchanges: RecordedExchange[] = [];
 	const client = createModernHostedClient(handler, exchanges);
 	try {
 		await client.connect(createModernHostedTransport(handler, exchanges));
-		await client.listTools();
+		await client.callTool({
+			name: CURRENT_CODING_AGENT_MODEL_TOOL_NAME,
+			arguments: {},
+			_meta: {
+				[CODEX_TURN_METADATA_KEY]: {
+					model: "routing-test-model",
+					reasoning_effort: "high",
+				},
+			},
+		});
 	} finally {
 		await client.close();
 	}
-	const list = findExchange(exchanges, "tools/list");
+	const call = findExchange(exchanges, "tools/call");
+	resolutionCount = 0;
 
-	const mismatchedHeaders = new Headers(list.requestHeaders);
-	mismatchedHeaders.set("mcp-method", "tools/call");
-	const mismatch = await handler(
-		new Request(`https://mcp.example${MCP_PATH}`, {
-			method: "POST",
-			headers: mismatchedHeaders,
-			body: list.requestBody,
-		}),
-	);
-	assertEquals(mismatch.status, 400);
-	assertEquals(JsonRpcErrorResponseSchema.parse(await mismatch.json()).error.code, -32020);
+	const invalidRoutingHeaders = [
+		(headers: Headers) => headers.delete("mcp-protocol-version"),
+		(headers: Headers) => headers.delete("mcp-method"),
+		(headers: Headers) => headers.delete("mcp-name"),
+		(headers: Headers) => headers.set("mcp-method", "tools/list"),
+	];
+	for (const invalidateHeaders of invalidRoutingHeaders) {
+		const headers = new Headers(call.requestHeaders);
+		invalidateHeaders(headers);
+		const response = await handler(
+			new Request(`https://mcp.example${MCP_PATH}`, {
+				method: "POST",
+				headers,
+				body: call.requestBody,
+			}),
+		);
 
-	const unsupportedHeaders = new Headers(list.requestHeaders);
+		assertEquals(response.status, 400);
+		assertEquals(JsonRpcErrorResponseSchema.parse(await response.json()).error.code, -32020);
+		assertEquals(resolutionCount, 0);
+	}
+
+	const unsupportedHeaders = new Headers(call.requestHeaders);
 	unsupportedHeaders.set("mcp-protocol-version", "2099-01-01");
 	const unsupported = await handler(
 		new Request(`https://mcp.example${MCP_PATH}`, {
 			method: "POST",
 			headers: unsupportedHeaders,
-			body: list.requestBody.replaceAll("2026-07-28", "2099-01-01"),
+			body: call.requestBody.replaceAll("2026-07-28", "2099-01-01"),
 		}),
 	);
 	assertEquals(unsupported.status, 400);
-	assertEquals(JsonRpcErrorResponseSchema.parse(await unsupported.json()).error.code, -32022);
+	const unsupportedError = JsonRpcErrorResponseSchema.parse(await unsupported.json()).error;
+	assertEquals(unsupportedError.code, -32022);
+	assertEquals(unsupportedError.data?.supported, ["2026-07-28"]);
+	assertEquals(resolutionCount, 0);
 });
 
 Deno.test("hosted handler isolates concurrent request metadata", async () => {
@@ -586,6 +680,114 @@ Deno.test("hosted handler isolates concurrent request metadata", async () => {
 		bodies[0].result.structuredContent.reasoningLevel,
 		bodies[1].result.structuredContent.reasoningLevel,
 	], ["low", "high"]);
+});
+
+Deno.test("hosted handler isolates concurrent availability telemetry", async () => {
+	const bothRequestsStarted = Promise.withResolvers<void>();
+	const events: HostedTelemetryEvent[] = [];
+	let startedRequests = 0;
+	const handler = createTestHandler({
+		resolver: {
+			async resolve(requestContext?: ModelContext): Promise<ModelContext> {
+				startedRequests += 1;
+				if (startedRequests === 2) {
+					bothRequestsStarted.resolve();
+				}
+				await bothRequestsStarted.promise;
+				return requestContext?.model === "unavailable-model"
+					? unavailableModelContext()
+					: requestContext ?? unavailableModelContext();
+			},
+		},
+		telemetry: {
+			record(event): void {
+				events.push(event);
+			},
+		},
+	});
+
+	const responses = await Promise.all([
+		handler(createMcpRequest(createToolCall(1, "known-model", "low"))),
+		handler(createMcpRequest(createToolCall(2, "unavailable-model", "high"))),
+	]);
+	const bodies = await Promise.all(
+		responses.map(async (response) => await parseMcpResponse(response, ToolResponseSchema)),
+	);
+
+	assertEquals(bodies.map((body) => body.result.structuredContent.status), [
+		ModelContextStatus.Known,
+		ModelContextStatus.Unavailable,
+	]);
+	assertEquals(
+		events.map((event) => event.availability).sort(),
+		[
+			ModelContextStatus.Known,
+			ModelContextStatus.Unavailable,
+		].sort(),
+	);
+	assertEquals(events.every((event) => event.outcome === HostedTelemetryOutcome.Accepted), true);
+});
+
+Deno.test("hosted handler isolates concurrent cancellation and successful request state", async () => {
+	const successStarted = Promise.withResolvers<void>();
+	const releaseSuccess = Promise.withResolvers<void>();
+	const events: HostedTelemetryEvent[] = [];
+	let cancelledResolverObservedAbort = false;
+	const handler = createTestHandler({
+		resolver: {
+			async resolve(requestContext?: ModelContext, signal?: AbortSignal): Promise<ModelContext> {
+				if (requestContext?.model === "cancelled-model") {
+					return await new Promise((_resolve, reject) => {
+						signal?.addEventListener("abort", () => {
+							cancelledResolverObservedAbort = true;
+							reject(signal.reason);
+						}, { once: true });
+					});
+				}
+
+				successStarted.resolve();
+				await releaseSuccess.promise;
+				return requestContext ?? unavailableModelContext();
+			},
+		},
+		telemetry: {
+			record(event): void {
+				events.push(event);
+			},
+		},
+	});
+	const abortController = new AbortController();
+	const cancelledResponsePromise = handler(createMcpRequest(
+		createToolCall(1, "cancelled-model", "low"),
+		{ signal: abortController.signal },
+	));
+	const successfulResponsePromise = handler(createMcpRequest(createToolCall(2, "successful-model", "high")));
+	await successStarted.promise;
+	abortController.abort();
+	const cancelledResponse = await cancelledResponsePromise;
+	releaseSuccess.resolve();
+	const successfulResponse = await successfulResponsePromise;
+	const successfulBody = await parseMcpResponse(successfulResponse, ToolResponseSchema);
+
+	assertEquals(cancelledResponse.status, 499);
+	assertEquals(cancelledResolverObservedAbort, true);
+	assertEquals(successfulResponse.status, 200);
+	assertEquals(successfulBody.result.structuredContent, {
+		status: ModelContextStatus.Known,
+		model: "successful-model",
+		reasoningLevel: "high",
+		source: CODEX_TURN_METADATA_SOURCE,
+	});
+	assertEquals(
+		events.map((event) => ({
+			outcome: event.outcome,
+			availability: event.availability,
+		})),
+		[
+			{ outcome: HostedTelemetryOutcome.InvalidRequest, availability: undefined },
+			{ outcome: HostedTelemetryOutcome.Accepted, availability: ModelContextStatus.Known },
+		],
+	);
 });
 
 Deno.test("hosted handler rejects every JSON-RPC batch without executing elements", async () => {
@@ -859,6 +1061,16 @@ function createToolCall(id: number, model: string, reasoningEffort?: string) {
 				},
 			},
 		},
+	};
+}
+
+function unavailableModelContext(): ModelContext {
+	return {
+		status: ModelContextStatus.Unavailable,
+		model: null,
+		reasoningLevel: null,
+		source: "none",
+		reason: "No model context was available.",
 	};
 }
 
