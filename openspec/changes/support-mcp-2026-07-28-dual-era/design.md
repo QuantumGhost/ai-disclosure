@@ -51,9 +51,11 @@ server requires Standard Schema JSON support that Zod 3 does not provide. Regist
 SDK and do not add a schema adapter.
 
 This uses the maintained implementation of era negotiation, routing-header validation, discovery, result
-envelopes, and compatibility behavior instead of reproducing protocol rules locally. A repository-local protocol
-adapter was rejected because it would duplicate edge-case-heavy standards logic. A modern-only SDK configuration
-was rejected because it would break the current Codex integration.
+envelopes, and compatibility behavior instead of reproducing protocol rules locally. The hosted boundary uses the
+SDK's classifier only to identify modern requests for one required-header policy described below; the SDK owns all
+other routing-header, version, method, name, and era semantics. A repository-local protocol adapter was rejected
+because it would duplicate edge-case-heavy standards logic. A modern-only SDK configuration was rejected because
+it would break the current Codex integration.
 
 ### Keep one transport-independent MCP application factory
 
@@ -85,17 +87,25 @@ configuration without providing an application-level benefit.
 
 The hosted boundary continues to authenticate and validate Origin before MCP execution, then reads the body into a
 bounded byte buffer under the existing timeout and cancellation policy. It reconstructs a Web Standard `Request`
-with the buffered body and delegates semantic parsing and protocol error projection to the v2 handler. As one
-explicit endpoint-policy exception, the boundary identifies a top-level JSON array and returns JSON-RPC invalid
-request `-32600` before SDK dispatch, executing no batch element in either era. It does not validate individual
-JSON-RPC messages. The outer layer may inspect the bounded bytes opportunistically for sanitized method-level
-telemetry, but telemetry parsing must never preempt or replace the SDK's era-specific response.
+with the buffered body and delegates semantic parsing and protocol error projection to the v2 handler, except for
+two explicitly authorized endpoint policies. First, it identifies a top-level JSON array and returns JSON-RPC
+invalid request `-32600` before SDK dispatch, executing no batch element in either era. Second, it uses the SDK's
+inbound classifier to identify a modern request and returns HTTP 400 with `-32020` when that request omits the
+required `MCP-Protocol-Version` header. The second policy does not apply to an initialization-based legacy request.
+The boundary does not validate individual JSON-RPC messages or implement any other routing-header, version,
+method, or name semantics. The outer layer may inspect the bounded bytes opportunistically for sanitized
+method-level telemetry, but telemetry parsing must never preempt or replace the SDK's era-specific response.
 
 The current v1 `JSONRPCMessageSchema` pre-parser must be removed from the protocol path because it accepts batches
-and cannot represent modern requests. The top-level-array check is intentionally narrower than a JSON-RPC parser:
-it enforces only the application-level no-batch policy and leaves every non-array value to the SDK. `Request.clone()`
-was rejected for size enforcement because stream teeing can buffer independently and weaken the effective memory
-bound. Unbounded pass-through was rejected because it would regress the existing hosted resource control.
+and cannot represent modern requests. Both pre-SDK checks remain narrower than a repository-owned JSON-RPC parser:
+the batch check examines only the top-level JSON shape, while modern classification delegates to the SDK and is
+used only for the missing-version-header policy. If the bounded body is syntactically valid JSON but is outside the
+classifier's JSON-domain schema, classification is non-throwing and the value proceeds to the SDK for invalid-request
+projection. Every other request outside those two policies, including legacy non-array requests, proceeds to the
+SDK unchanged.
+`Request.clone()` was rejected for size enforcement because stream teeing can buffer independently and weaken the
+effective memory bound. Unbounded pass-through was rejected because it would regress the existing hosted resource
+control.
 
 ### Preserve request-local telemetry and cancellation
 
@@ -105,6 +115,11 @@ handler factory uses it to locate a tracker that exists only until that response
 records only the existing sanitized availability outcome and does not retain raw `_meta`, request bodies,
 credentials, or model values. Concurrent requests have independent trackers, and abort signals flow to
 `ctx.mcpReq.signal`.
+
+The adapter inspects the tracker again after the SDK response body has been fully materialized, so delayed legacy
+SSE resolver failures cannot escape the outer exception boundary as an SDK error event. Native `Error` instances
+retain their identity; non-Error rejections are normalized to one static `Error` before they are rethrown toward
+the SDK and reported by the outer boundary.
 
 An unkeyed global mutable tracker was rejected because overlapping requests could misattribute model availability.
 The keyed tracker map uses collision-resistant request-local tokens and deletes every entry on success, expected
@@ -159,8 +174,9 @@ not yet publish `2026-07-28` server scenarios.
   assertions, then keep only negotiation and envelope assertions era-specific.
 - [Buffering before SDK handling adds one bounded body copy] -> Reuse the existing maximum request size, reject
   before application execution, and avoid `Request.clone()` or a second unbounded parse.
-- [Outer telemetry cannot classify every malformed modern request] -> Treat classification as best-effort and let
-  the SDK remain the sole source of client-visible protocol errors.
+- [The narrow classifier cannot classify every malformed modern request] -> Apply boundary errors only to
+  top-level arrays and SDK-classified modern requests missing `MCP-Protocol-Version`; delegate every other
+  client-visible protocol error to the SDK.
 - [Legacy support delays removal of initialization semantics] -> Contain compatibility inside SDK configuration and
   tests so it can be removed later without changing the application factory.
 - [Legacy HTTP responses differ from modern direct JSON] -> Treat Codex client interoperability as the legacy

@@ -41,6 +41,7 @@ export const READINESS_PATH = "/readyz";
 
 const UnexpectedErrorSchema = z.instanceof(Error);
 const INTERNAL_REQUEST_ID_HEADER = "x-ai-disclosure-request-id";
+const NON_ERROR_REJECTION_MESSAGE = "A non-Error value was thrown.";
 
 export enum HostedProbeStatus {
 	Ok = "ok",
@@ -113,13 +114,14 @@ export function createHostedRequestHandler(options: HostedRequestHandlerOptions)
 						}
 						return modelContext;
 					} catch (error) {
+						const parsedError = UnexpectedErrorSchema.safeParse(error);
+						const unexpectedError = parsedError.success
+							? parsedError.data
+							: new Error(NON_ERROR_REJECTION_MESSAGE);
 						if (tracker !== undefined) {
-							const parsedError = UnexpectedErrorSchema.safeParse(error);
-							tracker.unexpectedError = parsedError.success
-								? parsedError.data
-								: new Error("A non-Error value was thrown.");
+							tracker.unexpectedError = unexpectedError;
 						}
-						throw error;
+						throw unexpectedError;
 					}
 				},
 			};
@@ -348,6 +350,9 @@ async function handleAuthenticatedMcpPost(
 		if (transportResponse.isErr()) {
 			return err(transportResponse.error);
 		}
+		if (tracker.unexpectedError !== undefined) {
+			throw tracker.unexpectedError;
+		}
 		return ok({
 			response: transportResponse.value,
 			outcome: classifyTransportOutcome(transportResponse.value),
@@ -447,7 +452,5 @@ function reportCaughtError(
 	reportUnexpectedError: (error: Error) => void = console.error,
 ): void {
 	const parsedError = UnexpectedErrorSchema.safeParse(error);
-	reportUnexpectedError(
-		parsedError.success ? parsedError.data : new Error("A non-Error value was thrown."),
-	);
+	reportUnexpectedError(parsedError.success ? parsedError.data : new Error(NON_ERROR_REJECTION_MESSAGE));
 }

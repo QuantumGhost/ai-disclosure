@@ -104,7 +104,7 @@ Deno.test("request reading returns typed body and size failures", async () => {
 		await readMcpRequest(createRequest("x".repeat(1_025)), 1_024),
 		HostedRequestIssue.RequestBodyTooLarge,
 	);
-	for (const body of ["{malformed-json", "{}"] as const) {
+	for (const body of ["{malformed-json", "{}", "1e400"] as const) {
 		const result = await readMcpRequest(createRequest(body), 4_096);
 		assert(result.isOk());
 		assertEquals(result.value.method, HostedTelemetryMethod.Unknown);

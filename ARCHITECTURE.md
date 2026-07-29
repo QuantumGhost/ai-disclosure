@@ -161,7 +161,7 @@ sequenceDiagram
 	Client->>Boundary: POST /mcp + optional Bearer JWT
 	Boundary->>Boundary: Validate origin and run authentication middleware
 	Boundary->>Boundary: Enforce size and timeout bounds
-	Boundary->>Boundary: Buffer bounded bytes and reject top-level arrays
+	Boundary->>Boundary: Buffer bytes and apply two narrow endpoint policies
 	Boundary->>App: Dispatch MCP request
 	App->>Resolver: Resolve tools/call metadata
 	Resolver-->>App: Normalized ModelContext
@@ -188,11 +188,15 @@ Security controls run before MCP dispatch in this order:
 3. run the configured authentication middleware;
 4. reject a declared or streamed body beyond the configured byte limit;
 5. reject any top-level JSON array with `-32600` without executing an element; and
-6. rebuild the request and let the SDK parse, classify, validate, and dispatch MCP.
+6. use the SDK classifier to reject a modern request missing `MCP-Protocol-Version` with `-32020`; and
+7. rebuild the request and let the SDK parse, validate, and dispatch MCP.
 
-The top-level-array check is the only MCP-shaped policy in the HTTP boundary. It does not validate JSON-RPC
-messages or select protocol eras. The SDK owns all non-batch parsing, modern envelope and routing-header checks,
-protocol-version errors, method dispatch, result discriminators, cache hints, and server identity metadata.
+These are the only two MCP-shaped policies in the HTTP boundary. The top-level-array policy applies to both eras;
+the missing-version-header policy uses SDK classification and applies only to modern requests, leaving legacy
+compatibility unaffected. The boundary does not validate individual JSON-RPC messages. The SDK owns every other
+routing-header, version, method, name, era, envelope, dispatch, result-discriminator, cache-hint, and
+server-identity semantic. JSON values outside the boundary classifier's schema proceed to the SDK's invalid-request
+projection rather than becoming internal failures.
 
 The default empty origin allowlist accepts non-browser clients that omit `Origin` and rejects all requests that
 include it. Authentication controls access to the service but does not authenticate the model value inside request

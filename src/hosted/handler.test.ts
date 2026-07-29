@@ -284,6 +284,31 @@ Deno.test("hosted handler delegates invalid non-batch JSON-RPC input to the SDK"
 	assertEquals(events.map((event) => event.method), [HostedTelemetryMethod.ToolsCall]);
 });
 
+Deno.test("hosted handler delegates valid non-MCP JSON values to the SDK", async () => {
+	const events: HostedTelemetryEvent[] = [];
+	const handler = createTestHandler({
+		telemetry: {
+			record(event): void {
+				events.push(event);
+			},
+		},
+	});
+	const response = await handler(
+		new Request(`https://mcp.example${MCP_PATH}`, {
+			method: "POST",
+			headers: createMcpHeaders(),
+			body: "1e400",
+		}),
+	);
+	const responseText = await response.text();
+	const responseBody = JsonRpcErrorResponseSchema.parse(JSON.parse(responseText));
+
+	assertEquals(response.status, 400);
+	assertEquals(responseBody.error.code, -32600);
+	assertEquals(responseText.includes("Infinity"), false);
+	assertEquals(events.map((event) => event.outcome), [HostedTelemetryOutcome.InvalidRequest]);
+});
+
 Deno.test("hosted handler sanitizes unexpected application errors", async () => {
 	const unexpectedError = new Error("sensitive middleware failure");
 	const reportedErrors: Error[] = [];
@@ -327,8 +352,11 @@ Deno.test("hosted handler normalizes a non-Error throw only at the exception bou
 	assertEquals(reportedError.message, "A non-Error value was thrown.");
 });
 
-Deno.test("hosted handler preserves resolver failures for the outer exception boundary", async () => {
-	const cases = [
+Deno.test("hosted handler preserves delayed legacy resolver failures for the outer exception boundary", async () => {
+	const cases: readonly {
+		rejection: Error | string | null | undefined;
+		expectedReportedMessage: string;
+	}[] = [
 		{
 			rejection: new Error("sensitive provider failure"),
 			expectedReportedMessage: "sensitive provider failure",
@@ -337,19 +365,31 @@ Deno.test("hosted handler preserves resolver failures for the outer exception bo
 			rejection: "sensitive non-error provider failure",
 			expectedReportedMessage: "A non-Error value was thrown.",
 		},
-	] as const;
+		{
+			rejection: null,
+			expectedReportedMessage: "A non-Error value was thrown.",
+		},
+		{
+			rejection: undefined,
+			expectedReportedMessage: "A non-Error value was thrown.",
+		},
+	];
 
 	for (const testCase of cases) {
 		const events: HostedTelemetryEvent[] = [];
 		const reportedErrors: Error[] = [];
+		const config = parseTestHostedRuntimeConfig({
+			authMode: AuthMode.None,
+			requestTimeoutMs: "100",
+		});
 		const handler = createHostedRequestHandler({
-			authenticationMiddleware: createAuthenticationMiddleware(
-				parseTestHostedRuntimeConfig({ authMode: AuthMode.None }),
-			),
-			config: parseTestHostedRuntimeConfig({ authMode: AuthMode.None }),
+			authenticationMiddleware: createAuthenticationMiddleware(config),
+			config,
 			resolver: {
 				resolve(): Promise<ModelContext> {
-					return Promise.reject(testCase.rejection);
+					return new Promise((_resolve, reject) => {
+						setTimeout(() => reject(testCase.rejection), 0);
+					});
 				},
 			},
 			telemetry: {

@@ -80,9 +80,11 @@ NOT depend on mutable in-memory state created by an earlier HTTP request.
 
 ### Requirement: Modern hosted requests use MCP 2026-07-28 protocol semantics
 
-The hosted endpoint MUST delegate modern MCP routing validation, protocol-version negotiation, discovery, result
-projection, cache metadata, and protocol errors to the MCP SDK. Modern requests MUST provide
-`MCP-Protocol-Version`, `Mcp-Method`, and, for named operations, `Mcp-Name` headers that agree with the request body.
+The hosted endpoint MUST use SDK classification to reject a modern request that omits `MCP-Protocol-Version`
+before dispatch. This header policy MUST NOT apply to initialization-based legacy requests. The endpoint MUST
+delegate all other modern MCP routing validation, protocol-version negotiation, discovery, result projection,
+cache metadata, and protocol errors to the MCP SDK. Modern requests MUST provide `MCP-Protocol-Version`,
+`Mcp-Method`, and, for named operations, `Mcp-Name` headers that agree with the request body.
 
 #### Scenario: Modern routing headers match the request
 
@@ -90,10 +92,22 @@ projection, cache metadata, and protocol errors to the MCP SDK. Modern requests 
   applicable name
 - **THEN** the endpoint dispatches the request to the selected MCP operation
 
-#### Scenario: Modern routing headers are missing or inconsistent
+#### Scenario: Modern protocol-version header is missing
 
-- **WHEN** a modern request omits a required routing header or a routing header conflicts with the JSON-RPC body
-- **THEN** the endpoint returns HTTP 400 with MCP error code `-32020` and does not execute the operation
+- **WHEN** the SDK classifies a request as modern and the request omits `MCP-Protocol-Version`
+- **THEN** the hosted boundary returns HTTP 400 with MCP error code `-32020` and does not execute the operation
+
+#### Scenario: Other modern routing headers are missing or inconsistent
+
+- **WHEN** a modern request omits another required routing header or a routing header conflicts with the JSON-RPC
+  body
+- **THEN** the SDK returns HTTP 400 with MCP error code `-32020` and does not execute the operation
+
+#### Scenario: Legacy request omits the modern protocol-version header
+
+- **WHEN** the SDK classifies a request as initialization-based legacy and the request omits
+  `MCP-Protocol-Version`
+- **THEN** the hosted boundary delegates the request to the SDK's stateless legacy compatibility path
 
 #### Scenario: Modern protocol version is unsupported
 

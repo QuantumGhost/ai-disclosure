@@ -13,20 +13,24 @@
 ## 2. Dual-Era Hosted HTTP Adapter
 
 - [x] 2.1 Refactor the hosted request boundary to enforce the existing byte limit by buffering once and rebuilding a
-  Web Standard `Request` without using the v1 JSON-RPC schema or `Request.clone()`, and add only a concrete
-  top-level-array check that rejects all batches with `-32600` before SDK dispatch
+  Web Standard `Request` without using the v1 JSON-RPC schema or `Request.clone()`, and add only two narrow pre-SDK
+  policies: reject every top-level-array batch with `-32600` and reject an SDK-classified modern request missing
+  `MCP-Protocol-Version` with `-32020`, without applying the header policy to legacy requests
 - [x] 2.2 Compose the shared application factory with `createMcpHandler` in stateless legacy mode and modern direct
   JSON response mode, preserving POST routing and the existing GET and DELETE rejection behavior
-- [x] 2.3 Connect request-local availability telemetry and abort propagation to the v2 handler without retaining raw
-  bodies, credentials, model values, or `_meta` across requests
+- [x] 2.3 Connect request-local availability telemetry and abort propagation to the v2 handler, inspect failures
+  after full response materialization, and avoid retaining raw bodies, credentials, model values, or `_meta` across
+  requests
 - [x] 2.4 Preserve authentication, Origin validation, timeout handling, response security headers, and the outer
-  unexpected-exception boundary around both protocol eras
+  unexpected-exception boundary around both protocol eras, including exact native `Error` identity and static
+  normalization of non-Error resolver rejections
 - [x] 2.5 Add hosted tests for modern discovery and direct list/call requests, required routing headers, header/body
   mismatch `-32020`, unsupported-version `-32022`, complete results, server metadata, cache fields, and deterministic
   tool order
 - [x] 2.6 Add hosted regression tests for stateless legacy initialize/list/call behavior through the SDK-native
   response consumed by Codex, one-message-per-POST batch rejection, request and metadata isolation, cancellation,
-  telemetry, unchanged auth controls, and proof that batch elements are never executed
+  delayed SSE resolver failures, non-MCP JSON classification, telemetry, unchanged auth controls, and proof that
+  batch elements are never executed
 
 ## 3. Dual-Era Stdio and Runtime Boundaries
 

@@ -21,8 +21,9 @@ a modern-only cutover.
 - Define the model-context tool with concrete input and output schemas and continue extracting only the existing
   Codex turn metadata from request-local `_meta`.
 - Refactor the hosted body-size boundary so it buffers each request once, preserves timeout and cancellation, and
-  delegates era-specific protocol parsing and error projection to the SDK, except for rejecting top-level JSON
-  arrays as the endpoint's universal no-batch policy.
+  delegates era-specific protocol parsing and error projection to the SDK, except for two narrow endpoint policies:
+  rejecting top-level JSON arrays in every era and rejecting an SDK-classified modern request that omits
+  `MCP-Protocol-Version`. Legacy requests are unaffected by the modern-header policy.
 - Replace initialization-only smoke measurements with explicit modern and legacy protocol coverage, add modern
   protocol-contract fixtures for headers, discovery, results, errors, and cache fields, and run applicable official
   conformance scenarios for the legacy era supported by the current conformance runner.

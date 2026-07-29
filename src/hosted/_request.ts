@@ -147,13 +147,16 @@ function isJsonBatch(body: Uint8Array): boolean {
 
 function isModernRequest(request: Request, body: Uint8Array): boolean {
 	try {
-		const parsedBody = JsonValueSchema.parse(JSON.parse(new TextDecoder().decode(body)));
+		const parsedBodyResult = JsonValueSchema.safeParse(JSON.parse(new TextDecoder().decode(body)));
+		if (!parsedBodyResult.success) {
+			return false;
+		}
 		const protocolVersionHeader = request.headers.get("mcp-protocol-version");
 		const mcpMethodHeader = request.headers.get("mcp-method");
 		const mcpNameHeader = request.headers.get("mcp-name");
 		return classifyInboundRequest({
 			httpMethod: request.method,
-			body: parsedBody,
+			body: parsedBodyResult.data,
 			...(protocolVersionHeader === null ? {} : { protocolVersionHeader }),
 			...(mcpMethodHeader === null ? {} : { mcpMethodHeader }),
 			...(mcpNameHeader === null ? {} : { mcpNameHeader }),
