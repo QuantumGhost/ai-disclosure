@@ -1,0 +1,57 @@
+{
+  "name": "ai-disclosure",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "AI disclosure policy and deterministic model-context hooks for coding agents.",
+  "license": "MIT",
+  "homepage": "https://github.com/QuantumGhost/ai-disclosure",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/QuantumGhost/ai-disclosure.git"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "packageManager": "pnpm@12.9.0",
+  "pi": {
+    "extensions": [
+      "./plugins/pi/extension.mjs"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
+  "scripts": {
+    "format": "biome check --write .",
+    "format:check": "biome format .",
+    "lint": "biome lint . && tsx scripts/check/architecture.ts",
+    "check": "tsc --noEmit",
+    "check:bundles": "tsx scripts/build.ts --check",
+    "build": "tsx scripts/build.ts",
+    "sync:skills": "tsx scripts/build.ts --sync-skills",
+    "deps:audit": "pnpm outdated",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "coverage:unit": "vitest run --config vitest.unit.config.ts",
+    "coverage:integration": "vitest run --config vitest.integration.config.ts",
+    "eval:disclosure": "tsx src/eval/run.ts",
+    "eval:codex": "tsx src/eval/run.ts --harness codex",
+    "eval:antigravity": "tsx src/eval/run.ts --harness antigravity",
+    "eval:pi": "tsx src/eval/run.ts --harness pi"
+  },
+  "dependencies": {
+    "neverthrow": "^8.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^22.20.7",
+    "@vitest/coverage-v8": "^5.1.2",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

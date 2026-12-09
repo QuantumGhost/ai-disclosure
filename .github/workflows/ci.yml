@@ -1,0 +1,36 @@
+name: Validation
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.0
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Check formatting
+        run: pnpm run format:check
+      - name: Lint and architecture gate
+        run: pnpm run lint
+      - name: Type check
+        run: pnpm run check
+      - name: Test
+        run: pnpm run test
+      - name: Unit coverage
+        run: pnpm run coverage:unit
+      - name: Integration coverage
+        run: pnpm run coverage:integration
+      # Runs without a preceding build so a stale committed bundle fails CI.
+      - name: Check committed bundles and policy copies
+        run: pnpm run check:bundles

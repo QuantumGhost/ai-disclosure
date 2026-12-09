@@ -3,114 +3,181 @@
 ## Purpose
 TBD - created by archiving change upgrade-project-dependencies. Update Purpose after archive.
 ## Requirements
-### Requirement: Direct dependency intent is centralized and auditable
+### Requirement: Direct dependency intent is centralized in the root manifest
 
-The repository MUST declare each direct runtime, test, deployment, and tooling dependency through one named import
-mapping or task in `deno.jsonc`. Source modules, tests, and subprocess commands MUST consume those declarations
-without repeating a versioned package specifier, and the repository MUST provide an explicit command that reports
-newer stable releases without mutating declarations or the lockfile.
+The repository MUST declare every direct runtime, test, and tooling dependency once in the root `package.json` with an
+explicit compatible range, source modules and scripts MUST consume those declarations without repeating versioned
+specifiers, and the repository MUST provide a command that reports newer stable releases without mutating the manifest
+or the lockfile.
 
 #### Scenario: Direct dependency inventory is inspected
-
-- **WHEN** the import mappings, named tasks, and executable tooling references are enumerated
-- **THEN** every directly selected package and its compatible version range are represented once in `deno.jsonc`
+- **WHEN** the root manifest dependencies and devDependencies are enumerated
+- **THEN** every directly selected package and its range appear exactly once, and no source file contains a versioned
+  package specifier
 
 #### Scenario: Dependency freshness is audited
-
 - **WHEN** a maintainer runs the documented dependency-audit command
-- **THEN** it reports direct dependencies with newer stable releases and leaves source, configuration, and lock state
+- **THEN** it reports direct dependencies with newer stable releases and leaves source, manifest, and lock state
   unchanged
 
 #### Scenario: Deterministic validation runs without registry access
+- **WHEN** formatting, linting, type checking, tests, or bundle checks execute against an installed dependency tree and
+  a frozen lockfile
+- **THEN** none of those gates requires the registry-freshness result to remain current
 
-- **WHEN** formatting, linting, type checking, tests, or coverage execute against a populated cache and frozen lockfile
-- **THEN** none of those deterministic gates requires the registry-freshness result to remain current
-
-### Requirement: Dependency refreshes select one reviewed stable snapshot
+### Requirement: Dependency refreshes pin one reviewed stable snapshot
 
 An intentional dependency refresh MUST inventory every direct declaration, select the latest stable non-prerelease
-release available at the start of implementation, and update compatible ranges as one reviewed snapshot. A direct
-dependency already at that release MUST be recorded as reviewed even when its declaration does not change.
+release available at the start of implementation, and update compatible ranges and the lockfile as one reviewed
+snapshot. A direct dependency already at that release MUST be recorded as reviewed even when its declaration does not
+change.
 
 #### Scenario: Latest stable versions are selected
-
 - **WHEN** the dependency refresh begins
 - **THEN** registry metadata is captured for every direct dependency before any declaration or lockfile is updated
 
 #### Scenario: A prerelease is newer than the stable release
-
 - **WHEN** a registry exposes a newer canary, beta, release-candidate, or other prerelease
 - **THEN** the refresh retains the latest stable release unless a separate approved change explicitly adopts the
   prerelease
 
 #### Scenario: A dependency is already current
-
-- **WHEN** the selected stable version equals the committed direct range and resolution
+- **WHEN** the selected stable version equals the committed range and resolution
 - **THEN** the dependency is included in the reviewed inventory without generating an artificial source change
 
-### Requirement: Shared schema and protocol libraries converge on supported major versions
+### Requirement: Runtime schema and toolchain majors stay compatible with the Node baseline
 
-The resolved application graph MUST use the official split MCP v2 server and client packages and MUST NOT retain the
-monolithic MCP v1 SDK. Repository-owned schemas and MCP packages MUST resolve one supported Zod 4 major and MUST NOT
-retain Zod 3 unless an unavoidable transitive dependency is explicitly documented and isolated from application
-schema exchange.
+The resolved graph MUST use the declared Node.js baseline, one supported Zod major for every repository-owned schema,
+one TypeScript major shared by the compiler, esbuild, and Vitest, and one Biome major for formatting and lint, and MUST
+NOT retain a second copy of a schema library across bundle boundaries. `@types/node` MUST track the declared Node.js
+baseline major so the type checker cannot accept an API the supported runtime lacks, and the pinned TypeScript major
+MUST be one that exposes the compiler API the architecture gate consumes.
 
-#### Scenario: MCP dependency graph is inspected
+#### Scenario: Bundle dependency graph is inspected
+- **WHEN** any committed bundle is rebuilt from its adapter entry
+- **THEN** it carries no second schema library, and the Pi extension bundle carries neither `zod` nor `neverthrow`
 
-- **WHEN** the resolved graph is generated from every supported entrypoint
-- **THEN** it contains the selected split MCP v2 packages and no monolithic `@modelcontextprotocol/sdk` v1 package
+#### Scenario: A newer compiler major is published
+- **WHEN** the registry's newest TypeScript major no longer exposes a source-text compiler API, so the architecture gate
+  could not parse sources
+- **THEN** the repository keeps the newest major that does expose it, records the reason, and `deps:audit` reports the
+  newer release without any gate silently losing its syntax-tree input
 
-#### Scenario: Zod dependency graph is inspected
+#### Scenario: Node.js types major is selected
+- **WHEN** `@types/node` is declared in the root manifest
+- **THEN** its major follows the declared `engines.node` baseline rather than the registry's newest types release
 
-- **WHEN** the resolved graph is generated from every supported entrypoint
-- **THEN** repository and MCP schema paths resolve Zod 4 and no unexplained Zod 3 resolution remains
+#### Scenario: Toolchain majors are compared
+- **WHEN** the installed TypeScript, esbuild, and Biome versions are read
+- **THEN** each toolchain resolves a single major and the TypeScript type check uses the same major as the build
 
-#### Scenario: Repository schema crosses the MCP boundary
+#### Scenario: Stale major survives a refresh
+- **WHEN** the committed lockfile resolves an unexpected duplicate major for Zod or TypeScript
+- **THEN** review rejects the refresh and identifies the unexpected package family
 
-- **WHEN** the model-context tool registers or parses its concrete input and output schemas
-- **THEN** the split MCP v2 SDK accepts those Zod 4 schemas without an assertion, compatibility adapter, or duplicate
-  schema model
+### Requirement: Lockfile regeneration is reproducible from the committed manifest
 
-### Requirement: Lockfile regeneration is reproducible and scoped
-
-The lockfile MUST be regenerated from the reviewed direct declarations and supported entrypoints, MUST contain exact
-resolutions and integrity data, and MUST pass frozen resolution after generation. Review and automated graph checks
-MUST distinguish required transitive churn from removed, prerelease, stale-major, or otherwise unexpected packages.
+The lockfile MUST be regenerated from the reviewed manifest, MUST contain exact resolutions with integrity data, and
+MUST pass an immutable install after generation. Review MUST distinguish required transitive churn from removed,
+prerelease, or stale-major packages.
 
 #### Scenario: Lockfile is regenerated
+- **WHEN** all direct declarations are final
+- **THEN** one resolution pass produces exact entries for every dependency without hand-edited records
 
-- **WHEN** all direct declarations and compatibility edits are complete
-- **THEN** one resolver pass produces exact entries for every supported entrypoint without hand-edited transitive
-  records
+#### Scenario: Immutable install runs
+- **WHEN** continuous integration installs with the committed lockfile in immutable mode
+- **THEN** installation succeeds without changing the manifest or the lockfile
 
-#### Scenario: Frozen dependency resolution runs
+#### Scenario: Unexpected package appears
+- **WHEN** the install graph contains a package that no reviewed declaration requires
+- **THEN** review rejects the change and names the unexpected package
 
-- **WHEN** supported entrypoints are cached or checked with the committed lockfile in frozen mode
-- **THEN** resolution succeeds without changing `deno.jsonc` or `deno.lock`
+### Requirement: Dependency upgrades preserve hook and evaluation behavior
 
-#### Scenario: Unexpected duplicate major appears
-
-- **WHEN** the dependency-graph assertion finds a prohibited MCP or Zod major
-- **THEN** deterministic validation fails and identifies the unexpected package family
-
-### Requirement: Dependency upgrades preserve supported runtime behavior
-
-The upgraded dependency graph MUST preserve the repository's existing MCP, model-context, authentication, error,
-telemetry, process, deployment, and package-boundary contracts across Deno, Deno Deploy, and Cloudflare Workers. The
-Cloudflare bundle MUST continue to build without `nodejs_compat` or process-only dependencies.
+The upgraded dependency graph MUST preserve the repository's hook injection, dedupe, envelope, disclosure policy,
+error, and evaluation contracts for all three harnesses, and every committed bundle MUST continue to build and run
+without runtime dependencies.
 
 #### Scenario: Repository validation runs after the upgrade
-
-- **WHEN** formatting, linting, type checking, unit tests, integration tests, and coverage gates execute
+- **WHEN** formatting, linting, type checking, both test projects, coverage gates, and the bundle check execute
 - **THEN** every existing behavior and coverage requirement remains satisfied with the upgraded graph
 
-#### Scenario: Protocol regression suites run
+#### Scenario: Hook bundles are rebuilt
+- **WHEN** `pnpm run build` runs after the refresh
+- **THEN** all three bundles are produced and the bundle check reports no drift
 
-- **WHEN** modern and legacy MCP clients exercise hosted and stdio adapters after the dependency refresh
-- **THEN** negotiation, schemas, normalized results, failures, cancellation, and request isolation retain their
-  specified behavior
+#### Scenario: Evaluation tooling runs
+- **WHEN** a contributor runs the disclosure evaluation for one harness
+- **THEN** the runner starts, grades, and reports identically to the pre-refresh behavior
 
-#### Scenario: Cloudflare bundle is built
+### Requirement: Distribution bundles carry no runtime dependencies
 
-- **WHEN** Wrangler bundles `serverless.ts` with the upgraded dependencies
-- **THEN** the bundle succeeds without `nodejs_compat`, `node:process`, or stdio transport code
+The build MUST emit every distribution artifact as a single-file ESM bundle whose only imports are Node built-ins, and
+no distribution artifact MUST require a package manager or an installed dependency tree at load time.
+
+#### Scenario: Bundle is inspected for external imports
+- **WHEN** a committed bundle's import statements are parsed
+- **THEN** every import is a `node:` built-in and no bare package specifier remains
+
+#### Scenario: Bundle is executed in a bare directory
+- **WHEN** a committed bundle runs from a directory that contains no `node_modules`
+- **THEN** it processes its input and produces its output envelope
+
+### Requirement: Repository TypeScript tooling executes through one pinned dev-only loader
+
+The repository MUST execute its TypeScript tooling — the architecture gate, the single build/sync/check command, and the
+evaluation entrypoint — through exactly one TypeScript loader
+declared as a devDependency (`tsx`), invoked by the `package.json` scripts, because Node's native type stripping
+cannot execute the repository's native string enums. The loader MUST resolve from the committed lockfile, MUST NOT be
+required by any distribution artifact or user install, and MUST NOT introduce a compile-before-run step into any
+validation command.
+
+#### Scenario: Tooling script is executed
+- **WHEN** a contributor runs `pnpm run lint`, `pnpm run build`, `pnpm run check:bundles`, or `pnpm run eval:disclosure`
+- **THEN** the corresponding TypeScript program executes directly through the pinned `tsx` loader with no preceding
+  compilation step
+
+#### Scenario: Distribution artifact is inspected
+- **WHEN** a committed bundle or an installed package is loaded
+- **THEN** it references no TypeScript loader and no `node_modules` entry
+
+#### Scenario: Second loader is proposed
+- **WHEN** a change adds another TypeScript execution mechanism, such as `ts-node`, `tsimp`, a `dist-tools/`
+  compilation phase, or `--experimental-strip-types`
+- **THEN** the change is rejected in favor of the single pinned loader
+
+### Requirement: Dependency and runtime audits use platform commands
+
+The repository MUST provide a `deps:audit` command that reports newer stable releases without mutating the manifest or
+lockfile, MUST enforce the declared Node.js baseline at install time through `.npmrc` `engine-strict=true` rather than a
+hand-rolled checker, and MUST NOT ship duplicate-major or engine-check scripts of its own. Every audit MUST be runnable
+without registry write access.
+
+#### Scenario: Dependency audit runs
+- **WHEN** a maintainer runs `pnpm run deps:audit`
+- **THEN** it delegates to `pnpm outdated`, lists direct dependencies with newer stable releases, and leaves source,
+  manifest, and lock state unchanged
+
+#### Scenario: Duplicate major is reviewed
+- **WHEN** a dependency refresh resolves two majors for Zod, TypeScript, esbuild, or Biome
+- **THEN** review rejects the change and names the package family, because the repository keeps no duplicate-major script
+
+#### Scenario: Unsupported Node.js version is detected
+- **WHEN** `pnpm install` runs under a Node.js version outside `engines.node`
+- **THEN** `engine-strict=true` fails the install with the running and required versions before any validation script runs
+
+### Requirement: Node.js runtime baseline is declared and enforced
+
+The repository MUST declare a minimum supported Node.js version, MUST fail validation below that version, and the
+declared baseline MUST be the same version used by continuous integration for bundling, testing, and evaluation.
+
+#### Scenario: Manifest declares the baseline
+- **WHEN** the root manifest is read
+- **THEN** its `engines.node` range states the minimum supported version and the CI configuration uses a version inside
+  that range
+
+#### Scenario: Unsupported runtime installs dependencies
+- **WHEN** a contributor runs `pnpm install` on a Node.js version below the declared baseline
+- **THEN** `engine-strict=true` refuses the install instead of producing misleading validation failures
+

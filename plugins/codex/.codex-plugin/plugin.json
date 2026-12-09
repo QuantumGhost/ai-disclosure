@@ -1,0 +1,15 @@
+{
+  "name": "ai-disclosure",
+  "version": "0.2.0",
+  "description": "AI disclosure policy with deterministic model-context injection for coding agents.",
+  "author": {
+    "name": "QuantumGhost",
+    "url": "https://github.com/QuantumGhost"
+  },
+  "homepage": "https://github.com/QuantumGhost/ai-disclosure",
+  "repository": "https://github.com/QuantumGhost/ai-disclosure",
+  "license": "MIT",
+  "keywords": ["ai-disclosure", "attribution", "hooks", "skills"],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json"
+}

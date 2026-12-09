@@ -1,59 +1,91 @@
-import { assertEquals, assertFalse, assertStrictEquals } from "@std/assert";
-import { err, errAsync } from "neverthrow";
+import { err, ResultAsync as NeverthrowResultAsync, ok } from "neverthrow";
+import { describe, expect, it } from "vitest";
 
-import {
-	appendErrorContext,
-	createErrorContext,
-	type ErrorContext,
-	type Result,
-	type ResultAsync,
-} from "./result.ts";
+import { createErrorContext, type ErrorContext, type Result, type ResultAsync } from "./result.ts";
 
-enum ExampleFailureIssue {
-	Rejected = "rejected",
+interface TestFailure extends ErrorContext {
+	readonly failureKind: "test_failure";
 }
 
-type ExampleFailure = ErrorContext & {
-	issue: ExampleFailureIssue.Rejected;
-};
+function createTestFailure(): TestFailure {
+	return { ...createErrorContext(new Error("test failure")), failureKind: "test_failure" };
+}
 
-Deno.test("createErrorContext preserves the trace and copies initial context", () => {
-	const trace = new Error("failure origin");
-	const initialContext = ["parse_input"];
+describe("createErrorContext", () => {
+	it("preserves the origin trace by identity", () => {
+		const trace = new Error("origin");
 
-	const errorContext = createErrorContext(trace, initialContext);
-	initialContext.push("mutated_after_creation");
+		const context = createErrorContext(trace);
 
-	assertStrictEquals(errorContext.trace, trace);
-	assertEquals(errorContext.context, ["parse_input"]);
+		expect(context.trace).toBe(trace);
+	});
+
+	it("defaults to an empty ordered context", () => {
+		const context = createErrorContext(new Error("origin"));
+
+		expect(context.context).toEqual([]);
+	});
+
+	it("copies the supplied labels instead of aliasing the caller's array", () => {
+		const labels = ["first"];
+		const context = createErrorContext(new Error("origin"), labels);
+
+		expect(context.context).toEqual(["first"]);
+		expect(context.context).not.toBe(labels);
+	});
+
+	it("carries only the trace and the context labels", () => {
+		const context = createErrorContext(new Error("origin"), ["first", "second"]);
+
+		expect(Object.keys(context).sort()).toEqual(["context", "trace"]);
+	});
+
+	it("keeps the static label text exactly as supplied", () => {
+		const context = createErrorContext(new Error("origin"), ["parse_model_context"]);
+
+		expect(context.context[0]).toBe("parse_model_context");
+	});
+
+	it("does not mutate the source label list", () => {
+		const labels = Object.freeze(["first"]);
+		const context = createErrorContext(new Error("origin"), labels);
+
+		expect(labels).toEqual(["first"]);
+		expect(context.context).toEqual(["first"]);
+	});
 });
 
-Deno.test("appendErrorContext preserves trace identity and appends without mutation", () => {
-	const trace = new Error("failure origin");
-	const source = {
-		...createErrorContext(trace, ["parse_input"]),
-		issue: ExampleFailureIssue.Rejected,
-		lowerLayerDetail: "must_not_leak",
-	};
+describe("Result aliases", () => {
+	it("carries a successful value through neverthrow", () => {
+		const result: Result<number, TestFailure> = ok(42);
 
-	const errorContext = appendErrorContext(source, "create_request");
+		expect(result.isOk()).toBe(true);
+		expect(result.isOk() ? result.value : null).toBe(42);
+	});
 
-	assertStrictEquals(errorContext.trace, trace);
-	assertEquals(errorContext.context, ["parse_input", "create_request"]);
-	assertEquals(source.context, ["parse_input"]);
-	assertFalse("issue" in errorContext);
-	assertFalse("lowerLayerDetail" in errorContext);
-});
+	it("carries an expected failure that extends the error context", () => {
+		const failure = createTestFailure();
+		const result: Result<number, TestFailure> = err(failure);
 
-Deno.test("repository result aliases accept failures with ErrorContext", async () => {
-	const trace = new Error("failure origin");
-	const failure: ExampleFailure = {
-		...createErrorContext(trace),
-		issue: ExampleFailureIssue.Rejected,
-	};
-	const result: Result<string, ExampleFailure> = err(failure);
-	const asyncResult: ResultAsync<string, ExampleFailure> = errAsync(failure);
+		expect(result.isErr()).toBe(true);
+		expect(result.isErr() ? result.error : null).toBe(failure);
+	});
 
-	assertEquals(result.isErr(), true);
-	assertEquals((await asyncResult).isErr(), true);
+	it("resolves an asynchronous success", async () => {
+		const result: ResultAsync<number, TestFailure> = new NeverthrowResultAsync(Promise.resolve(ok(1)));
+
+		const settled = await result;
+
+		expect(settled.isOk()).toBe(true);
+	});
+
+	it("resolves an asynchronous expected failure with the same trace", async () => {
+		const failure = createTestFailure();
+		const result: ResultAsync<number, TestFailure> = new NeverthrowResultAsync(Promise.resolve(err(failure)));
+
+		const settled = await result;
+
+		expect(settled.isErr()).toBe(true);
+		expect(settled.isErr() ? settled.error.trace : null).toBe(failure.trace);
+	});
 });

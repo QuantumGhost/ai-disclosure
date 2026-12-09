@@ -1,8 +1,0 @@
-.git
-.github
-.local
-coverage
-openspec
-temp
-*_test.ts
-src/**/*.test.ts

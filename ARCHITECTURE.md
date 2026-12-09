@@ -1,334 +1,280 @@
 # Architecture
 
-AI Disclosure combines a policy skill with a small current-model MCP server. The skill defines when and how an AI
-contribution should be disclosed. The server reports explicit Codex model metadata so the skill can name a model
-without relying on hard-coded defaults or inference.
+AI Disclosure answers one question for a coding agent: *which model is drafting this artifact?* Every harness now
+exposes a deterministic pre-run hook, so the answer is injected instead of requested. The repository contains no
+server, no network endpoint, and no runtime dependency; it ships three self-contained bundles plus one policy.
 
-The MCP application supports two long-term transports:
+## Design goals
 
-- local stdio for offline and local-only context providers; and
-- stateless Streamable HTTP for Deno Deploy, Cloudflare Workers, and self-hosted Deno.
+- **Deterministic context.** The harness injects the model before the model reads the turn. The policy never asks the
+  model to identify itself.
+- **One shared core.** Model-context normalization, rendering, and dedupe rules live in `src/core` and are consumed by
+  every adapter unchanged.
+- **Fail open.** A disclosure aid must never break a user's session: every hook exits `0`, and unknown exceptions keep
+  stdout at `{}` while reporting the original error on stderr.
+- **Zero install-time dependencies.** Each distribution artifact is a committed ESM bundle that imports only Node.js
+  built-ins, so installation never runs a package manager or a build.
+- **One policy.** `skills/ai-disclosure/SKILL.md` is the only hand-edited disclosure text; plugin copies are generated
+  from it and verified byte for byte.
 
-The repository exposes two public TypeScript runtime entrypoints organized by lifecycle:
-
-- `main.ts` owns long-lived process startup and selects local stdio or self-hosted HTTP mode; and
-- `serverless.ts` is loaded by Deno Deploy or Cloudflare Workers and imports only the hosted Web Standard graph.
-
-All other implementation, adapter, and smoke-utility TypeScript files live under `src/`. Unit-test TypeScript files
-remain colocated with their source packages under `src/`, while integration-test TypeScript files live under the
-root `tests/` directory. Keeping this root inventory exact makes the supported startup contract visible without
-treating internal modules as public entrypoints.
-
-## Source package ownership
-
-Source packages own distinct design knowledge and expose only the entry modules required by another package or a
-root/tooling entrypoint. Production modules whose filenames begin with `_` are private to their package. Colocated
-unit tests and a source-mirrored integration test may import the private modules of the single package they test;
-cross-cutting tests use public package modules or the root runtime entrypoints.
-
-| Package                     | Public entry modules                       | Responsibility                                                                                       |
-| --------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `src/result/`               | `result.ts`                                | Portable constrained result aliases and diagnostic error-context construction                        |
-| `src/model_context/`        | `model_context.ts`                         | Portable model-context states, schemas, normalization, and resolver contracts                        |
-| `src/mcp/`                  | `server.ts`                                | Portable MCP tool/resource composition and request-metadata projection                               |
-| `src/hosted/`               | `config.ts`, `deno.ts`, `cloudflare.ts`    | Hosted configuration failures, HTTP policy, and separate Deno and Cloudflare delivery graphs         |
-| `src/process/`              | `main.ts`                                  | Deno process-mode selection, local context fallback, stdio, listener, signal, and lifecycle adapters |
-| `src/deploy/`               | `deno_command.ts`, `cloudflare_command.ts` | Deployment command entrypoints and private argument builders                                         |
-| `src/evaluation/`           | `model_context_tool_selection.ts`          | Deno-only autonomous model-context tool-selection evaluation and report generation                   |
-| `src/smoke/`                | `hosted.ts`, `codex.ts`, `plugin.ts`       | Hosted, Codex, and Plugin smoke command entrypoints and private smoke support                        |
-| `src/tooling/dependencies/` | `outdated.ts`                              | Opt-in registry freshness reporting for executable dependencies outside Deno import mappings         |
-| `src/tooling/lint/`         | `plugin.ts`                                | Repository-local lint rules and fixtures                                                             |
-
-Runtime dependencies flow from portable policy toward concrete adapters:
+## Repository layout
 
 ```text
-model_context <- mcp <- hosted <- process
-                     ^        ^
-                     |        |
-                 root entrypoints
+src/
+  result/                 constrained neverthrow Result aliases and ErrorContext helpers
+  core/                   pure model context, renderer, dedupe rules, DedupeStore port
+  adapters/
+    _pipeline.ts          shared decide-injection pipeline over the DedupeStore port
+    _process.ts           hook process edge: stdin, stdout, stderr, exit code, fail-open boundary
+    _state_store.ts       the single filesystem DedupeStore implementation and directory resolution
+    codex/                Codex payload schema, envelope, entry module
+    antigravity/          Antigravity payload schema, envelope, entry module
+    pi/                   Pi context projection and extension factory
+  eval/                   disclosure evaluation: corpus, grader, report schema, proxy, CLI, runners
+scripts/                  one build/sync/check command plus the architecture gate
+plugins/
+  codex/                  .codex-plugin/plugin.json, hooks/hooks.json, hooks/hook.mjs, skills/ai-disclosure/
+  antigravity/            plugin.json, hooks.json, hook.mjs, skills/ai-disclosure/
+  pi/                     extension.mjs
+skills/ai-disclosure/     the canonical policy
+tests/                    integration tests (real filesystem, subprocesses, plugin validators)
 ```
 
-`result` is a portable foundation package with no repository package dependency. Any package that defines or
-consumes an expected failure may depend on its public entry module; this does not change the runtime dependency
-direction above. Beyond this foundation, `model_context` has no repository package dependency; `mcp` may depend on
-`model_context`; `hosted` may depend on `mcp` and `model_context`; and `process` may depend on all three
-lower-level runtime packages. Deployment, evaluation, smoke, and lint tooling may consume public runtime
-interfaces, but runtime packages never depend on tooling. The evaluation package may depend only on `mcp`,
-`model_context`, and `result`; it is excluded from the `serverless.ts` dependency graph and every Cloudflare
-bundle. A cross-package production import must target one of the public entry modules listed above.
-
-## System boundaries
+## Package boundaries and dependency direction
 
 ```mermaid
-flowchart LR
-	C[Codex MCP client] -->|tools/call metadata| A[Transport adapter]
-	F[Authorized local file or environment] -->|stdio fallback only| R[ModelContext resolver]
-	A --> S[Shared MCP application]
-	S --> R
-	R --> N[Normalized ModelContext]
-	N --> S
-	S -->|tool response| C
-	S -->|local resource response| C
-	K[ai-disclosure skill] -->|queries context| C
+graph TD
+  Result["src/result<br/>Result aliases, ErrorContext"]
+  Core["src/core<br/>model context, renderer, dedupe"]
+  Adapters["src/adapters<br/>codex, antigravity, pi"]
+  Eval["src/eval<br/>corpus, grader, runners"]
+  Tooling["scripts<br/>build and gates"]
+  Tests["tests<br/>integration suites"]
+
+  Core --> Result
+  Adapters --> Core
+  Adapters --> Result
+  Eval --> Adapters
+  Eval --> Core
+  Eval --> Result
+  Tooling --> Eval
+  Tooling --> Adapters
+  Tests --> Tooling
+  Tests --> Eval
+  Tests --> Adapters
 ```
 
-The skill and server have separate responsibilities. The server reports explicit context; the skill decides whether
-and how that context appears in disclosure text.
+`src/result` is dependency-free locally. `src/core` may depend only on `src/result`. `src/adapters` may depend on both.
+Nothing production may depend on `src/eval` or on the tooling tree. `src/result/` and `src/core/` are I/O-pure: they
+import no `node:` built-in and read no process or environment state. `scripts/check/architecture.ts` enforces the
+direction, the purity, and the `_`-prefixed module privacy rule on every check-in.
 
-## Plugin distribution boundary
-
-The Codex Plugin is rooted at `plugins/`, not at the repository root. Its complete recursive file inventory is:
-
-```text
-plugins/.codex-plugin/plugin.json
-plugins/.mcp.json
-plugins/skills/ai-disclosure/SKILL.md
-```
-
-`.agents/plugins/marketplace.json` resolves the local Plugin source as `./plugins`. This physical boundary is a
-security property: installing the Plugin cannot copy application source, ignored environment files, dependency
-trees, coverage profiles, or other repository-local state into the Codex cache.
-
-The Plugin composes two declarations but does not merge their responsibilities. The skill contains disclosure
-policy and calls the `get_current_coding_agent_model` tool when available. The `.mcp.json` entry registers the
-hosted `ai-disclosure` server at the operator-controlled custom domain. Skill discovery or activation has no
-installation side effects; only an explicit user-initiated Plugin installation mutates Codex configuration and
-cache state. Local stdio remains outside this boundary and requires separate manual registration.
-
-## Transport-neutral application boundary
-
-`src/model_context/model_context.ts` owns portable validation, normalization, states, and the request-oriented
-`ModelContextResolver` contract. It returns `known`, `unknown`, or `unavailable` without guessing missing fields.
-`src/mcp/_request_metadata.ts` projects Codex request metadata into that portable model.
-
-`src/mcp/server.ts` owns the `ai-disclosure` server identity, `get_current_coding_agent_model` tool registration,
-and response construction. It requires an explicit resolver and does not import stdio, HTTP, platform bindings, or
-process lifecycle APIs. Resource registration is configurable because the local resource has a different context
-contract from hosted tool calls.
-
-Concrete transport modules compose this shared application:
-
-- `src/process/_stdio.ts` calls `serveStdio` with the shared factory, local resolver, and resource enabled. The SDK
-  selects modern or initialization-based serving for the connection.
-- `src/hosted/_handler.ts` composes the shared factory with `createMcpHandler` using modern direct JSON responses
-  and the SDK-native stateless legacy fallback. The handler creates a fresh application instance for each POST.
-
-The repository imports the split `@modelcontextprotocol/server` and `@modelcontextprotocol/client` v2 packages.
-Repository schemas use Zod 4 directly so tool input and output contracts satisfy the SDK's Standard Schema JSON
-requirements without a schema adapter. Stdio imports remain confined to the process package and outside the
-serverless dependency graph.
-
-This boundary keeps tool names, normalization, structured output, and model-free fallbacks identical without
-coupling application behavior to transport lifecycle.
-
-## Context resolution
-
-Codex supplies hosted context on `tools/call` at `params._meta["x-codex-turn-metadata"]`. The parser immediately
-projects the object to `model` and optional `reasoning_effort`.
-
-Hosted resolution is:
-
-1. Codex request metadata; then
-2. unavailable.
-
-Hosted deployments never interpret their process environment as the caller's model context. Those environment
-values describe the service, not the Codex turn.
-
-Local stdio resolution is:
-
-1. Codex request metadata when present;
-2. an explicitly injected context file;
-3. `CODEX_MODEL_CONTEXT_FILE`;
-4. `CODEX_MODEL_CONTEXT`; and
-5. `CODEX_MODEL` with optional `CODEX_REASONING_LEVEL`.
-
-The Deno environment and filesystem providers that implement this local precedence live in
-`src/process/_model_context.ts`; neither `model_context` nor `mcp` imports Deno filesystem, environment, listener,
-signal, or process capabilities.
-
-The local `context://coding-agent/model` resource remains available because local fallback providers do not require
-per-turn request metadata. Hosted mode does not advertise that resource: current resource reads do not carry the
-Codex turn metadata needed to attribute context to the caller.
-
-## Stateless hosted request lifecycle
+## Injection flow
 
 ```mermaid
 sequenceDiagram
-	participant Client as MCP client
-	participant Boundary as Hosted HTTP boundary
-	participant App as Shared MCP application
-	participant Resolver as Hosted resolver
+  participant Harness
+  participant Entry as Adapter entry (hook.mjs / extension.mjs)
+  participant Input as Adapter payload schema
+  participant Core as core: normalize + render
+  participant Store as DedupeStore (_state_store.ts)
+  participant Sink as stdout / system prompt section
 
-	Client->>Boundary: POST /mcp + optional Bearer JWT
-	Boundary->>Boundary: Validate origin and run authentication middleware
-	Boundary->>Boundary: Enforce size and timeout bounds
-	Boundary->>Boundary: Buffer bytes and apply two narrow endpoint policies
-	Boundary->>App: Dispatch MCP request
-	App->>Resolver: Resolve tools/call metadata
-	Resolver-->>App: Normalized ModelContext
-	App-->>Boundary: Era-correct SDK response
-	Boundary-->>Client: Modern JSON or legacy SSE without MCP-Session-Id
-	Boundary->>Boundary: Release request correlation and protocol state
+  Harness->>Entry: JSON payload on stdin (or before_agent_start event)
+  Entry->>Input: decode + schema parse
+  alt input or payload failure
+    Input-->>Entry: typed input failure
+    Entry->>Sink: {}
+  else payload parsed
+    Input->>Core: ReportedModelContext
+    Core->>Core: normalize -> known | unknown_reasoning | unavailable
+    Entry->>Store: read(sessionId)
+    alt signature matches and not a fresh session
+      Entry->>Sink: {}
+    else inject
+      Core->>Core: renderModelContextInjection(context)
+      Entry->>Store: write(sessionId, signature)
+      Entry->>Sink: harness envelope with the rendered block
+    end
+  end
 ```
 
-GET and DELETE on `/mcp` return 405. The server does not create a session ID, sticky-routing requirement, or
-cross-request protocol state. Modern requests are self-contained and receive direct JSON. The built-in stateless
-legacy compatibility path may return a finite SSE response consumed by Codex. Initialize, initialized
-notifications, tool discovery, and tool calls may reach different serverless instances.
+Pi has no store and no dedupe: `before_agent_start` assigns
+`event.systemPromptOptions.sections["ai_disclosure"]`, and Pi's per-run system-prompt diff replaces the previous block
+in place.
 
-The handler releases server and transport resources after every request. Client cancellation and the configured
-deadline abort in-flight work. Self-hosted Deno also handles `SIGINT` and `SIGTERM` by aborting the listener and
-awaiting its graceful completion.
+## Model context
 
-## Security boundary
+`ModelContext` is a discriminated union over a native string enum with exactly three states:
 
-Security controls run before MCP dispatch in this order:
+- `known` — a model and a reasoning level, both non-null.
+- `unknown_reasoning` — a usable model, `reasoningLevel: null`, and an explicit reason that the harness reported no
+  level. The name states which field is unknown; the model is always usable in this state.
+- `unavailable` — no single model, with a reason: `auto`, `battle_mode`, or `missing`.
 
-1. establish the request deadline and cancellation propagation;
-2. normalize and validate `Origin` when one is present;
-3. run the configured authentication middleware;
-4. reject a declared or streamed body beyond the configured byte limit;
-5. reject any top-level JSON array with `-32600` without executing an element; and
-6. use the SDK classifier to reject a modern request missing `MCP-Protocol-Version` with `-32020`; and
-7. rebuild the request and let the SDK parse, validate, and dispatch MCP.
+`auto` names a routing policy rather than a model, so it is `unavailable` on every harness. Battle mode has no single
+model, so it is `unavailable` regardless of the reported name. Any other reported value is preserved verbatim,
+including version and effort suffixes. Nothing is inferred from environment variables, repository files, harness
+configuration, earlier text, or process identity.
 
-These are the only two MCP-shaped policies in the HTTP boundary. The top-level-array policy applies to both eras;
-the missing-version-header policy uses SDK classification and applies only to modern requests, leaving legacy
-compatibility unaffected. The boundary does not validate individual JSON-RPC messages. The SDK owns every other
-routing-header, version, method, name, era, envelope, dispatch, result-discriminator, cache-hint, and
-server-identity semantic. JSON values outside the boundary classifier's schema proceed to the SDK's invalid-request
-projection rather than becoming internal failures.
+The three context variants are plain TypeScript types, and `normalizeModelContext` is their only constructor, so a
+partially populated context is unrepresentable rather than merely rejected.
 
-The default empty origin allowlist accepts non-browser clients that omit `Origin` and rejects all requests that
-include it. Authentication controls access to the service but does not authenticate the model value inside request
-metadata. `AUTH_MODE` is resolved only during composition: an exhaustive factory registry selects either none or
-JWT middleware, and the core handler unconditionally wraps its POST delegate with the resulting common interface.
-The core request path has no mode-specific branch.
+`renderModelContextInjection` is pure: fixed tags, fixed field order, fixed labels, fixed instruction text. The same
+context always produces byte-identical output, and the block names no harness, product, or runtime. A `known` context
+also renders the reasoning level; `unknown_reasoning` omits it entirely instead of writing a placeholder:
 
-None middleware delegates without reading `Authorization`. The production Plugin endpoint intentionally uses this
-mode and is therefore public. The application retains origin, body-size, timeout, and privacy bounds, while the
-proxied Cloudflare DNS boundary supplies network-level DDoS protection and optional bot controls. These controls do
-not provide caller identity, consistent per-user quotas, or a guarantee against capacity abuse; publication
-requires explicit operator acceptance of that residual risk. JWT middleware accepts only HS256, verifies the exact
-configured issuer and a future expiration, then validates decoded claims at the external boundary. A `sub` claim is
-neither required nor propagated. Credentials and claims never enter the MCP application or telemetry.
+```text
+<ai_disclosure_model_context>
+model: gpt-5.1-codex
+instructions: Use model verbatim in AI disclosures. Never invent or mention a reasoning level.
+</ai_disclosure_model_context>
+```
 
-There is no application-level rate limiter. The previous fixed-window counter was local to one process or Worker
-instance and therefore described a policy that serverless deployments could not consistently enforce. Replacement
-rate limiting is deferred to a separate design that can choose identity, consistency, storage, and platform
-ownership explicitly.
+## Per-harness adapters
 
-TLS belongs to the deployment boundary. Deno Deploy and Cloudflare Workers provide managed HTTPS. Self-hosted
-deployments bind the native Deno listener behind Caddy, which terminates TLS and proxies to loopback. The health
-and readiness routes bypass MCP authentication but expose only fixed status objects and never enter MCP dispatch.
+| Harness | Events | Payload projection | Injection channel | Fresh-session signals |
+| --- | --- | --- | --- | --- |
+| Codex CLI | `SessionStart`, `UserPromptSubmit` | `session_id`, `model` (always `unknown_reasoning`) | `hookSpecificOutput.additionalContext` | `SessionStart` with `source` = `startup`, `clear`, or `compact` |
+| Antigravity | `SessionStart`, `PreInvocation` | `conversationId`, `modelName` verbatim, `isBattleMode` | `injectSteps[].systemMessage.systemMessage` | Every `SessionStart`; `PreInvocation` runs only at `invocationNum === 0` |
+| Pi | `before_agent_start` | `ctx.model.id` (no provider prefix), `ctx.thinkingLevel ?? pi.getThinkingLevel()` | `event.systemPromptOptions.sections` | Every run; the section is replaced in place |
 
-## Metadata trust and privacy
+Antigravity payloads are protojson, which omits default scalars. `invocationNum` therefore defaults to `0` and
+`isBattleMode` to `false`; a schema that required either key would reject ordinary real payloads. `invocationNum` is
+per **turn**: `0` on the first invocation of each user turn and `1, 2, …` on follow-up tool rounds. For
+`invocationNum > 0` the adapter returns `{}` before any store read or write, so a mid-turn tool round costs no
+filesystem access. Because the counter restarts at `0` each turn, a mid-conversation model switch is re-injected at
+the next turn.
 
-The Codex turn metadata object is client-supplied, Codex-specific input rather than an MCP-standard identity
-assertion. It may contain session, thread, sandbox, workspace, Git, or other unrelated fields. A syntactically
-valid model value can be forged.
+Pi 1.8.0's extension context exposes `thinkingLevel?: ThinkingLevel` but no `getThinkingLevel()` method; the accessor
+lives on the `pi` API object. Calling `ctx.getThinkingLevel()` would be a runtime `TypeError`, so the projection reads
+only `ctx.thinkingLevel` and falls back to `api.getThinkingLevel()`. The committed bundle is tested against a context
+object that has no such method.
 
-The server therefore uses model metadata only to prepare disclosure context. It must not influence authorization,
-billing, entitlement, or any other security-sensitive decision. Only `model` and optional `reasoning_effort`
-survive validation, and only for the duration of the request.
+## Dedupe state
 
-Application telemetry contains only:
+`src/core/dedupe.ts` is pure and I/O-free. It owns:
 
-- a bounded MCP method category;
-- a normalized outcome;
-- request latency; and
-- normalized model-context availability when a tool call resolved context.
+- `parseSessionId`, a strict validation that accepts one bounded identifier over a safe character set and rejects
+  empty values, path separators, `..` segments, leading dots, control characters, and over-long values. The accepted
+  value is a `SessionId` class instance, so a store can use it as one file-name component without re-checking.
+- `computeSignature`, a fixed-position JSON encoding of the injected state.
+- `shouldInject`, the decision from a record, a context, and a fresh-session flag.
+- `DedupeRecordSchema`, `encodeRecord`, and `parseRecord`.
+- `DedupeStore`, the port with `read` and `write` expressed as `ResultAsync`.
 
-It excludes request bodies, authorization values, raw model names, full metadata, session and thread identifiers,
-workspace paths, Git remotes, and commit hashes. Infrastructure access logs, traces, analytics, and error reporting
-must apply the same exclusions and the shortest practical retention. The supplied Caddy deployment discards access
-logs so reverse-proxy defaults do not widen the data boundary.
+`src/adapters/_state_store.ts` is the only implementation. It resolves the first writable candidate directory:
 
-## Hosted configuration boundary
+- Codex: `PLUGIN_DATA`, then the OS temp directory `ai-disclosure/state-<uid>`.
+- Antigravity: `PLUGIN_DATA`, then `artifactDirectoryPath/scratch/`, then the OS temp directory.
+- Pi: no store.
 
-`src/hosted/config.ts` exposes the hosted configuration failure contract required by composition callers.
-`src/hosted/_config.ts` is the only source of application-level hosted defaults and validation. It defines the
-`none | jwt` authentication discriminant, conditional JWT settings, allowed origins, request size, request timeout,
-and sanitized telemetry policy. JWT is the fail-closed default. JWT mode requires `JWT_ISSUER` and `JWT_SECRET`;
-none mode omits those fields from the internal configuration even if stale strings remain in the environment.
+Writes are atomic: write a sibling temp file, `fsync`, then `rename` over the target, so two concurrent hooks can
+never interleave partial JSON. A corrupt record reads as no record and is rewritten. The key is the validated session
+identifier, never raw stdin, so a payload can never address a path outside the store directory.
 
-Platform adapters only project native bindings into that schema:
+## Failure model
 
-- `src/hosted/deno.ts` reads named environment variables for Deno Deploy and self-hosted Deno.
-- `src/hosted/cloudflare.ts` reads Cloudflare Worker bindings and constructs the native Worker handler.
-- `src/hosted/_bindings.ts` enforces the shared string-binding contract before parsing.
+Expected failures are `Result` values whose error type extends `ErrorContext` (one native `Error` trace plus ordered
+static operation labels). They are classified by the stage that produced them:
 
-Listener host and port, service restarts, container health checks, reverse proxy, TLS, and graceful shutdown are
-deployment configuration, not `HostedRuntimeConfig`. This prevents a platform manifest from silently redefining
-authentication or MCP behavior.
+```mermaid
+flowchart TD
+  Stdin["stdin / event"] --> Parse{"payload valid?"}
+  Parse -- no --> Empty["stdout {}<br/>exit 0"]
+  Parse -- yes --> Dedupe{"state usable?"}
+  Dedupe -- "no (invalid id or store failure)" --> Diagnostic["stderr: one static diagnostic"]
+  Diagnostic --> Inject["stdout: rendered block<br/>exit 0"]
+  Dedupe -- yes --> Decision{"should inject?"}
+  Decision -- no --> Empty
+  Decision -- yes --> Inject
+  Inject --> Edge{"unknown exception?"}
+  Edge -- yes --> FailOpen["stdout {}<br/>stderr: original Error<br/>exit 0"]
+```
 
-## Runtime adapters and packaging
+- Input/payload failures cannot be attributed to a session, so nothing is injected.
+- Dedupe/state failures happen after the model context parsed cleanly, so the adapter skips persistence, writes one
+  static diagnostic on stderr, and still injects.
+- Unknown exceptions reach `runHookProcess`, which keeps stdout exactly `{}`, exits `0`, and reports the original
+  `Error` message and stack on stderr.
 
-`main.ts` delegates only to the public `src/process/main.ts` entry module. No argument and `stdio` delegate to the
-private stdio adapter; `serve` delegates to the private self-hosted listener adapter, which owns explicit
-`MCP_HOST`/`PORT` configuration and graceful `SIGINT` and `SIGTERM` shutdown. Unsupported or extra arguments fail
-before any transport starts.
+stdout carries only the harness envelope. stderr never carries stdin payloads, credentials, identifiers, or other
+external input.
 
-`serverless.ts` exports the native Cloudflare module Worker and starts managed `Deno.serve` only when executed as a
-Deno main module. Its static dependency graph excludes `src/process/`, the process dispatcher, SDK stdio transport,
-and Node-only process APIs, so Wrangler does not require `nodejs_compat`.
+## Bundling and distribution
 
-The supported self-hosted artifacts are:
+`scripts/build.ts` declares three targets and the shared settings:
 
-- `Dockerfile`, which caches the shared Deno entry point, runs as an unprivileged user, and checks `/readyz`;
-- `deploy/systemd/ai-disclosure-mcp.service`, which loads secrets from a protected environment file, restarts on
-  failure, and uses SIGTERM shutdown; and
-- `deploy/caddy/Caddyfile`, which terminates HTTPS, proxies to loopback, and discards access logs.
+| Entry module | Committed bundle |
+| --- | --- |
+| `src/adapters/codex/cli.ts` | `plugins/codex/hooks/hook.mjs` |
+| `src/adapters/antigravity/cli.ts` | `plugins/antigravity/hook.mjs` |
+| `src/adapters/pi/extension.ts` | `plugins/pi/extension.mjs` |
 
-All three modes run the same hosted handler. Platform-specific files own only packaging, routing, secrets,
-compatibility settings, and lifecycle integration.
+Output is unminified ESM for `platform: node`, `target: node22`, with no source map and no legal comments, so the same
+sources always produce the same bytes. Every bundle imports only `node:` built-ins.
 
-## Operational endpoints
+The adapters validate their runtime payloads with `zod/mini`, the tree-shakable entry point of the same pinned `zod`
+package. Only the fields a hook actually reads are bundled, which keeps the Codex and Antigravity hooks under 80 KB
+and lets the Pi extension avoid both `zod` and `neverthrow` entirely at about 4 KB.
 
-- `POST /mcp` is the only MCP endpoint.
-- `GET /healthz` confirms that the process or Worker handler is alive.
-- `GET /readyz` confirms that startup configuration was accepted and the request handler is ready.
+`pnpm run build` rebuilds every bundle and then synchronizes the policy copies. `pnpm run check:bundles` runs the same
+module with `--check`: it rebuilds into `temp/bundles/`, compares each committed bundle byte for byte, verifies the
+import set, and verifies that each plugin policy copy is byte-identical to `skills/ai-disclosure/SKILL.md`.
 
-Readiness has no external dependency probe because the application has no database, session store, or downstream
-service. Authentication configuration is parsed before a Deno handler starts and on the first Cloudflare request
-that creates the cached handler.
+The Codex plugin declares `skills: "./skills/"` and `hooks: "./hooks/hooks.json"` and no MCP server. The Antigravity
+plugin keeps `plugin.json` and `hooks.json` at the plugin root and declares `"name": "ai-disclosure"`. The Pi package
+is the repository root itself, declared through `package.json`'s `pi` field.
 
-## Verification architecture
+## Retired components
 
-Shared unit and integration suites cover context parsing, transport-neutral server behavior, HTTP security, request
-isolation, Deno and Cloudflare binding equivalence, stdio regressions, listener lifecycle, and deployment
-manifests.
+The hosted MCP server, both transports, JWT and static-token authentication, rate limiting, hosted telemetry, the
+Deno runtime and its lint plugin, the deployment targets, and every deployment workflow are deleted. There is no
+compatibility shim; the install paths above replace them. The deleted capabilities keep one retirement guard each in
+their OpenSpec specs so a reintroduction appears as a spec change.
 
-`src/evaluation/model_context_tool_selection.ts` is a Deno-only tooling entrypoint for autonomous tool-selection
-evidence. Its package-private modules own the versioned prompt corpus, environment and argument isolation, MCP
-discovery preflight, Codex JSONL parsing, operational failures, strict trial classification, and versioned reports.
-Every trial starts a fresh ephemeral Codex session, ignores developer configuration and repository rules, uses a
-read-only sandbox, and configures only the evaluation MCP server. The package is never imported by production
-runtime packages, root runtime entrypoints, or the Cloudflare bundle.
+## Evaluation
 
-Live selection evaluation is intentionally separate from deterministic verification. Unit tests cover the corpus,
-configuration, argument construction, event parsing, classification, and metrics without launching model inference.
-The explicit `eval:model-context-tool-selection` task performs discovery and sequential model trials only when a
-contributor supplies a target endpoint and model matrix.
+The previous change measured whether a model chose to call a tool. That question disappears with the tool, so the
+evaluation measures the end-to-end output instead.
 
-`src/smoke/hosted.ts` exercises a running endpoint through the v2 client pinned to MCP `2026-07-28`. It verifies
-modern discovery and listing, status semantics, concurrent isolation, absent session headers, and cold-start,
-discovery, and tool-call latency thresholds.
+`src/eval` is a package with a pure center and an imperative edge:
 
-`src/smoke/codex.ts` launches a real Codex CLI client with an isolated `temp/codex` home, ephemeral configuration,
-ignored user rules, and a read-only sandbox. A local proxy rewrites only test requests to produce known, unknown,
-and unavailable metadata scenarios. The runner never reads or writes the developer's normal Codex home.
+| Module | Role | Coverage |
+| --- | --- | --- |
+| `_corpus.ts` | Revisioned corpus; every fallback case is derived from its positive pair | unit |
+| `_grader.ts` | Deterministic, model-free grading over exact disclosure units | unit |
+| `_report.ts` | Versioned sanitized report schema and aggregation | unit |
+| `_proxy.ts` | `scutil --proxy` parser and proxy-environment resolution | unit |
+| `_cli.ts` | Argument parsing, report paths, console summary | unit |
+| `_trial.ts` | Grades one observed transcript into a report record | unit |
+| `_runners/_args.ts` | Argument vectors, config filtering, hook-trust and transcript parsers | unit |
+| `_runners/_workspace.ts` | Isolated roots, credential staging, subprocess execution, system proxy, harness version | integration |
+| `_runners/_execution.ts` | Shared trial execution and operational-failure projection | excluded (live runners) |
+| `_runners/{codex,antigravity,pi}.ts` | Live harness trials | excluded (credentials and network) |
+| `run.ts` | Evaluation command entry | excluded (process edge) |
 
-`src/smoke/plugin.ts` installs the repository Marketplace with a temporary Codex home, removes inherited MCP bearer
-credentials, parses the actual `installedPath` reported by Codex, and validates the cached skill and hosted MCP
-declaration. Codex CLI 0.146.0 is the validated Plugin and legacy hosted compatibility baseline.
+The corpus holds fourteen cases: six positive cases covering every fixed disclosure form, one model-free fallback case
+derived from each of them, and two negative cases that must stay disclosure-free. A fallback case inherits its paired
+prompt by reference, so the two variants can never drift apart.
 
-Deployment definitions are regression-tested so Deno Deploy and Cloudflare select `serverless.ts`, Docker and
-systemd invoke `main.ts serve`, Caddy retains the self-hosted route, and no manifest embeds secrets. A Wrangler
-dry-run also inspects the generated bundle for accidental stdio or Node process dependencies.
+The grader compares discrete units only — the exact expected line with the expected model, the exact model-free line,
+or the absence of a disclosure line — and it inspects only lines that start with the fixed disclosure or trailer
+prefixes, so technical prose that mentions a model can never be scored as a guessed model. It requires exactly one
+disclosure line, so echoing a stale draft alongside a corrected line fails. It also removes the reported model from
+the text before the harness-name rule, so a model identifier such as `gpt-5.1-codex` is never mistaken for a harness
+mention.
 
-## Rollback
+Each runner creates one isolated root, stages credentials by symlink or copy without reading them, and deletes the root
+in a `finally` block. Codex registers the local marketplace and installs the plugin, reads the hook trust hashes from
+the app server's `hooks/list` response, and persists `[hooks.state.<key>]` so a non-interactive `codex exec --json`
+executes the hook; its fallback variant removes those tables. Antigravity copies the plugin into two workspaces and
+removes `hooks.json` from the fallback one; its temporary `HOME` links the login keychain and stages the existing
+`~/.gemini` configuration. Pi passes its temp `--agent-dir` and the canonical `--skill`, adding
+`-e plugins/pi/extension.mjs` only for injected trials.
 
-Hosted mode stores no model context, session, or user data. A client can remove the Streamable HTTP server and
-register `main.ts` as a local stdio MCP server without schema conversion, data export, or migration. Hosted
-infrastructure can then be disabled independently after clients have moved back to stdio.
+Reports are written under ignored `temp/`, record the corpus revision, harness version, graded model, per-case
+verdicts, closed failure reasons, and separately reported operational failures, and never contain a prompt, a
+response body, a path, an environment value, or harness stderr. Grading and all pure helpers are unit-tested; the live
+runners need credentials and network access, stay out of `pnpm test`, and stay outside both coverage thresholds. The
+verified runs for this change are tabulated in the README.

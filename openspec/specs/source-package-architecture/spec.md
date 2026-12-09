@@ -3,105 +3,131 @@
 ## Purpose
 TBD - created by archiving change restructure-source-packages. Update Purpose after archive.
 ## Requirements
-### Requirement: Source packages have explicit ownership and public entry modules
+### Requirement: Source tree is organized into owned packages with direct module imports
 
-The repository MUST organize implementation under purpose-specific source packages with documented ownership. Code
-outside a package MUST import that package through an explicit public entry module, while implementation modules not
-needed by an external caller MUST remain package-private.
+The repository SHALL organize implementation under `src/result/`, `src/core/`, `src/adapters/`, and `src/eval/`, each
+owning one purpose. Production code MUST import the specific module that owns the behavior it needs instead of a
+package-wide barrel, so a bundle pulls only the modules its entry point reaches. Entry points remain one per harness
+(`src/adapters/codex/cli.ts`, `src/adapters/antigravity/cli.ts`, `src/adapters/pi/extension.ts`) so a bundle never pulls
+a sibling harness.
 
-#### Scenario: Cross-package production dependency is added
-
-- **WHEN** production code in one source package requires behavior owned by another package
-- **THEN** it imports an explicit public entry module rather than the owning package's private implementation module
+#### Scenario: Cross-package dependency is added
+- **WHEN** production code in one package needs behavior owned by another package
+- **THEN** it imports the owning module directly rather than a barrel that re-exports the whole package
 
 #### Scenario: Package implementation detail is added
+- **WHEN** a module is needed only inside its owning package or by that package's colocated tests
+- **THEN** it uses the package-private naming convention and is not re-exported outside the package
 
-- **WHEN** a module is needed only within its owning package or by that package's associated tests
-- **THEN** the module uses the package-private naming convention and is not re-exported through a public entry module
+#### Scenario: Adapter package is consumed
+- **WHEN** a build target or an evaluation needs adapter behavior
+- **THEN** it imports the single per-harness entry module for that harness and never a barrel that would bundle every
+  harness into one artifact
 
-#### Scenario: Platform-specific public graphs differ
+#### Scenario: Distribution bundle graph is inspected
+- **WHEN** a committed harness bundle is built from its adapter entry
+- **THEN** the bundle contains only the modules that entry reaches, and never evaluation code or an unused sibling
+  harness
 
-- **WHEN** one package supports separate Deno and Cloudflare static dependency graphs
-- **THEN** it may expose separate public platform entry modules instead of a barrel that combines incompatible graphs
+#### Scenario: Pi bundle is inspected
+- **WHEN** the Pi extension bundle is built
+- **THEN** it contains no dedupe store, no `zod`, and no `neverthrow` code, because the extension imports only the model
+  context and injection renderer
 
-### Requirement: Portable packages exclude runtime-specific capabilities
+### Requirement: Portable core excludes runtime and harness capabilities
 
-The model-context domain and MCP application packages MUST remain compatible with every supported runtime and MUST
-NOT read Deno environment variables, access the filesystem, manage processes or signals, or start listeners. Concrete
-runtime capabilities MUST be supplied by explicit process, Deno, or Cloudflare adapters.
+`src/result/` and `src/core/` MUST remain free of filesystem, process, environment, and harness-specific access, and
+MUST receive every such capability through an explicit parameter or an interface defined by the core and implemented
+by an adapter. The core MUST NOT create, resolve, read, or write a state path itself.
 
-#### Scenario: Model context is resolved for local stdio
+#### Scenario: Core renders context for a hook
+- **WHEN** an adapter renders injected context
+- **THEN** the pure renderer receives a normalized context and returns a string without reading any ambient state
 
-- **WHEN** local stdio mode uses file or environment fallback context
-- **THEN** a process adapter performs the Deno-specific access and supplies the normalized resolver to the MCP package
+#### Scenario: Core needs dedupe state
+- **WHEN** the core must read or write dedupe state
+- **THEN** it calls the `DedupeStore` port it defines and receives an implementation from the adapter, performing no
+  filesystem access and no environment lookup of its own
 
-#### Scenario: Hosted request is handled
+#### Scenario: Core is imported by a test
+- **WHEN** a colocated unit test exercises the core
+- **THEN** it runs with in-memory values, including an in-memory store double, and no filesystem, process, or network
+  access
 
-- **WHEN** Deno Deploy or Cloudflare Workers processes an MCP request
-- **THEN** the shared model-context and MCP packages execute without importing local filesystem or process adapters
+#### Scenario: Core imports a Node built-in
+- **WHEN** a `src/core/` or `src/result/` module imports a `node:` built-in or reads an environment variable
+- **THEN** the architecture gate fails and names the file, because that capability belongs in an adapter
 
-#### Scenario: Cloudflare Worker is bundled
+### Requirement: Package dependency direction is declared and enforced
 
-- **WHEN** the Cloudflare public entry module is bundled
-- **THEN** its static dependency graph excludes local stdio, process lifecycle, filesystem, and Node-only modules
-
-### Requirement: Package dependencies follow the documented direction
-
-The result package MUST have no repository package dependency and MAY be imported by every package that defines or
-consumes an expected failure. The model-context package MUST otherwise have no repository package dependency. The
-MCP package MAY depend on model-context; the hosted package MAY depend on MCP and model-context; and the process
-package MAY depend on hosted, MCP, and model-context. Runtime packages MUST NOT depend on deployment, smoke, or lint
-tooling packages.
-
-#### Scenario: Expected failure package is inspected
-
-- **WHEN** a runtime or deployment package defines or consumes a repository-owned result failure
-- **THEN** it imports the constrained result contract through the result package's public entry module
+`src/result/` MUST have no repository dependency and MAY be imported by every package; `src/core/` MAY depend only on
+`src/result/`; `src/adapters/` MAY depend on `src/core/` and `src/result/`; `src/eval/` MAY depend on every package
+but MUST NOT be imported by any of them; and no production package MUST depend on test or tooling code.
 
 #### Scenario: Lower-level package is inspected
+- **WHEN** imports from `src/result/` or `src/core/` are reviewed
+- **THEN** they reference no adapter, evaluation, script, or test module
 
-- **WHEN** imports from the result, model-context, or MCP package are reviewed
-- **THEN** they do not reference a higher-level runtime adapter or repository tooling package
+#### Scenario: Production package imports evaluation code
+- **WHEN** a core, adapter, or result module imports `src/eval/`
+- **THEN** the architecture gate fails and identifies the dependency direction violation
 
-#### Scenario: Runtime package uses tooling code
+#### Scenario: Evaluation imports production behavior
+- **WHEN** the evaluation needs to render context or grade text
+- **THEN** it imports the owning modules of the packages it exercises
 
-- **WHEN** a hosted, MCP, model-context, process, or result module attempts to import deployment, smoke, or lint
-  tooling
-- **THEN** repository architecture validation rejects the dependency direction
+### Requirement: Adapter packages own harness-specific input and output
 
-#### Scenario: Tooling exercises runtime behavior
+Each adapter MUST own the stdin boundary schema, the harness output envelope, and the state-directory resolution for
+exactly one harness, MUST reuse the shared core rather than implementing its own normalization, rendering, or dedupe
+logic, and MUST contain every filesystem or environment capability the pipeline needs. The atomic file persistence of
+the dedupe store MUST live in the adapter tree, shared by the adapters that need it through one package-private
+`_`-prefixed module.
 
-- **WHEN** deployment or smoke tooling needs runtime-owned behavior
-- **THEN** it consumes an explicit public runtime package interface without becoming a dependency of runtime code
+#### Scenario: Codex payload shape changes
+- **WHEN** Codex changes an event payload field
+- **THEN** only the Codex adapter's boundary schema and its tests change
 
-### Requirement: Tests respect package ownership
+#### Scenario: Shared rendering changes
+- **WHEN** the injected block format changes
+- **THEN** every adapter produces the new format because the format is owned by the core
 
-Unit tests MUST remain colocated with their owning source package and MAY import that package's private modules.
-Source-mirrored integration tests MAY import private modules only from the single package they directly test, while
-cross-cutting integration tests MUST use public package modules or root runtime entrypoints.
+#### Scenario: Adapter duplicates core behavior
+- **WHEN** an adapter implements its own state comparison or block rendering
+- **THEN** review rejects the duplication and the adapter is reduced to boundary and envelope work
+
+#### Scenario: Dedupe store is exercised against a real filesystem
+- **WHEN** atomic write, rename, or directory fallback behavior is verified
+- **THEN** the test lives under the root `tests/` integration tree, because it performs filesystem I/O
+
+### Requirement: Tests respect package ownership boundaries
+
+Unit tests MUST remain colocated with the package they exercise and MAY import that package's private modules, while
+integration tests under the root `tests/` tree MAY import private modules only from the single package they directly
+test and MUST import the owning public module otherwise.
 
 #### Scenario: Colocated unit test covers a private helper
-
-- **WHEN** a unit test verifies behavior implemented by a private module in the same package
-- **THEN** the test may import that private module without widening the package public interface
+- **WHEN** a unit test verifies a package-private module
+- **THEN** it imports that module directly without widening the package interface
 
 #### Scenario: Source-mirrored integration test covers one package
-
-- **WHEN** an integration test beneath `tests/` directly targets one mirrored source package
-- **THEN** it may import private modules only from that associated package
+- **WHEN** an integration test beneath `tests/` targets one mirrored package
+- **THEN** it may import private modules from that package only
 
 #### Scenario: Cross-cutting integration test spans packages
+- **WHEN** an integration test verifies bundle installation or evaluation behavior
+- **THEN** it imports the owning public modules or executes committed bundles
 
-- **WHEN** an integration test verifies an entrypoint, deployment, packaging, or multi-package workflow
-- **THEN** it imports public package modules or root runtime entrypoints rather than private implementation modules
+### Requirement: Architecture documentation matches the committed import graph
 
-### Requirement: Architecture documentation matches the source graph
+`ARCHITECTURE.md` MUST describe the current package responsibilities, direct module imports, bundle graph, and
+dependency direction represented by committed imports, and MUST describe retired components as retired.
 
-`ARCHITECTURE.md` MUST describe the source package responsibilities, public entry modules, portable boundaries, and
-allowed dependency direction represented by the committed imports.
+#### Scenario: Package layout changes
+- **WHEN** packages, entry modules, or bundle targets change
+- **THEN** the architecture document is updated in the same change and names no obsolete path
 
-#### Scenario: Package migration is completed
+#### Scenario: Retired component is documented
+- **WHEN** a reader looks for the MCP server or hosted deployment
+- **THEN** the document states that it was retired and names the hooks-based replacement
 
-- **WHEN** source files and imports have been relocated to the target packages
-- **THEN** the architecture document names the final packages and dependency direction without referring to obsolete
-  module paths or ownership

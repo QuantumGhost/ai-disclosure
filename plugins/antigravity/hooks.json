@@ -1,0 +1,14 @@
+{
+  "ai-disclosure": {
+    "SessionStart": [
+      {
+        "command": "node ./hook.mjs"
+      }
+    ],
+    "PreInvocation": [
+      {
+        "command": "node ./hook.mjs"
+      }
+    ]
+  }
+}
